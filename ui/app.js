@@ -15710,7 +15710,8 @@ function toolIntentText(name, args, ev) {
   }
 
   /* WORKTREE_UI_V1: session worktree panel in dev panel. */
-  var _wtSeq = 0, _wtNotice = "";
+  var _wtSeq = 0, _wtNotice = "", _wtErrNotice = "";
+  var WT_DIFF_MAX = 20000, WT_TAIL_MAX = 4000;
   function _wtSetButtonsDisabled(d) {
     var r = $("wtRefresh");
     if (r) r.disabled = !!d;
@@ -15788,7 +15789,8 @@ function toolIntentText(name, args, ev) {
       var active = !!wtPath;
       if (meta) meta.textContent = active ? "active" : "none";
       if (st) {
-        if (_wtNotice) { st.textContent = _wtNotice; st.className = "wt-status ok"; _wtNotice = ""; }
+        if (_wtNotice) { st.textContent = _wtNotice; st.className = "wt-status ok"; _wtNotice = ""; _wtErrNotice = ""; }
+        else if (_wtErrNotice) { st.textContent = _wtErrNotice; st.className = "wt-status err"; _wtErrNotice = ""; }
         else { st.textContent = ""; st.className = "wt-status"; }
       }
       if (!body) return;
@@ -15844,6 +15846,191 @@ function toolIntentText(name, args, ev) {
         body.appendChild(gsec);
       }
       if (active) {
+        /* WORKTREE_ACTIONS_UI_V1: diff, test, merge, reject (batch 184 backend). */
+        function _wtPreview() {
+          var pv = $("wtPreview");
+          if (!pv || pv.parentNode !== body) {
+            pv = el("div", "wt-preview");
+            pv.id = "wtPreview";
+            var oldPv = $("wtPreview");
+            if (oldPv && oldPv.parentNode) oldPv.parentNode.removeChild(oldPv);
+            body.appendChild(pv);
+          }
+          pv.textContent = "";
+          return pv;
+        }
+        function _wtShowPreview(title, metaText, blocks) {
+          var pv = _wtPreview();
+          pv.appendChild(el("h3", "wt-preview-title", title));
+          if (metaText) pv.appendChild(el("div", "diff-info", metaText));
+          (blocks || []).forEach(function (b) {
+            b = b || {};
+            if (b.label) pv.appendChild(el("div", "diff-info", b.label));
+            if (b.text) pv.appendChild(el("pre", "wt-preview-pre" + (b.cls ? " " + b.cls : ""), b.text));
+          });
+          return pv;
+        }
+        function _wtClip(s, max) {
+          s = String(s === undefined || s === null ? "" : s);
+          return s.length > max ? s.slice(0, max) + "\n… (truncated, " + s.length + " chars)" : s;
+        }
+        function _wtErrText(msg) { return _wtClip(msg || "error", 2000); }
+        function _wtFail(st, msg) {
+          var m = _wtErrText(msg);
+          if (st) { st.textContent = m; st.className = "wt-status err"; }
+          if (meta) meta.textContent = "error: " + _wtClip(m, 120);
+          _wtSetButtonsDisabled(false);
+          try { showToast("Worktree: " + _wtClip(m, 200)); } catch (eWT0) {}
+        }
+        function _wtStill(myOp, sid) {
+          if (myOp !== _wtSeq) return false;
+          var cs = ""; try { cs = String(getSid() || ""); } catch (eWTS5) {}
+          return cs === sid;
+        }
+
+        var diffBtn = el("button", "wt-btn", "Diff");
+        diffBtn.type = "button";
+        diffBtn.id = "wtDiff";
+        diffBtn.onclick = function () {
+          var myOp = ++_wtSeq;
+          _wtSetButtonsDisabled(true);
+          if (meta) meta.textContent = "diff…";
+          if (st) { st.textContent = ""; st.className = "wt-status"; }
+          fetchJSON("/session/worktree", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ sid: sid, action: "diff" }),
+            timeout: 30000
+          }).then(function (r) {
+            if (!_wtStill(myOp, sid)) return;
+            if (!r || r.ok === false) throw new Error((r && r.err) || "diff failed");
+            var files = Array.isArray(r.files) ? r.files : [];
+            var stat = String(r.stat || "");
+            var changed = r.changed !== undefined ? r.changed : files.length;
+            var info = "changed: " + String(changed) + " · files: " + String(files.length) +
+              (files.length ? " (" + _wtClip(files.slice(0, 30).join(", "), 600) + ")" : "") + (r.truncated ? " · truncated" : "");
+            var blocks = [];
+            if (stat) blocks.push({ label: "Stat", text: _wtClip(stat, WT_DIFF_MAX) });
+            blocks.push({ label: "Diff", text: _wtClip(r.diff || "", WT_DIFF_MAX), cls: "wt-diff-pre" });
+            if (r.truncated) blocks.push({ label: "Note: diff truncated by server.", text: "" });
+            _wtShowPreview("Diff", info, blocks);
+            if (meta) meta.textContent = "diff";
+            _wtSetButtonsDisabled(false);
+          }).catch(function (e) {
+            if (!_wtStill(myOp, sid)) return;
+            _wtFail(st, (e && e.message) || "diff error");
+          });
+        };
+
+        var testBtn = el("button", "wt-btn", "Run test");
+        testBtn.type = "button";
+        testBtn.id = "wtTest";
+        testBtn.onclick = function () {
+          var myOp = ++_wtSeq;
+          _wtSetButtonsDisabled(true);
+          if (meta) meta.textContent = "test running…";
+          if (st) { st.textContent = ""; st.className = "wt-status"; }
+          testBtn.disabled = true;
+          fetchJSON("/session/worktree", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ sid: sid, action: "test" }),
+            timeout: 180000
+          }).then(function (r) {
+            if (!_wtStill(myOp, sid)) return;
+            if (!r || r.ok === false) throw new Error((r && r.err) || "test failed");
+            var rc = (r.rc === undefined || r.rc === null) ? "?" : String(r.rc);
+            var info = "rc: " + rc + " · ms: " + String(r.ms !== undefined ? r.ms : "?") +
+              (r.timeout ? " · TIMEOUT" : "") + (r.cmd ? " · cmd: " + _wtClip(r.cmd, 200) : "");
+            var blocks = [];
+            if (r.stdout_tail) blocks.push({ label: "stdout", text: _wtClip(r.stdout_tail, WT_TAIL_MAX) });
+            if (r.stderr_tail) blocks.push({ label: "stderr", text: _wtClip(r.stderr_tail, WT_TAIL_MAX), cls: "wt-err-pre" });
+            if (!blocks.length) blocks.push({ label: "(no output)", text: "" });
+            _wtShowPreview("Test result", info, blocks);
+            if (meta) meta.textContent = "test";
+            _wtSetButtonsDisabled(false);
+            try { showToast(r.timeout ? "Test timed out" : (String(r.rc) === "0" ? "Test passed (rc 0)" : "Test failed (rc " + rc + ")")); } catch (eWT1) {}
+          }).catch(function (e) {
+            if (!_wtStill(myOp, sid)) return;
+            _wtFail(st, "Test error: " + ((e && e.message) || "error"));
+          });
+        };
+
+        var mergeBtn = el("button", "wt-btn", "Merge");
+        mergeBtn.type = "button";
+        mergeBtn.id = "wtMerge";
+        mergeBtn.onclick = function () {
+          var okc = false;
+          try { okc = window.confirm("Merge worktree branch into repo?\n" + wtPath); } catch (eWMC) { okc = false; }
+          if (!okc) return;
+          var myOp = ++_wtSeq;
+          _wtSetButtonsDisabled(true);
+          if (meta) meta.textContent = "merge…";
+          if (st) { st.textContent = ""; st.className = "wt-status"; }
+          fetchJSON("/session/worktree", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ sid: sid, action: "merge" }),
+            timeout: 120000
+          }).then(function (r) {
+            if (!_wtStill(myOp, sid)) return;
+            if (!r || r.ok === false || !r.merged) {
+              var files = Array.isArray(r && r.files) ? r.files : [];
+              var msg = (r && r.err) ? String(r.err) : "";
+              if (r && r.conflict) msg = "Merge conflict" + (files.length ? ": " + files.slice(0, 30).join(", ") : "");
+              else if (r && r.dirty) msg = "Worktree has uncommitted changes" + (msg ? ": " + msg : "");
+              if (!msg) msg = "merge failed";
+              _wtErrNotice = _wtClip(msg, 2000);
+              _wtSetButtonsDisabled(false);
+              try { showToast("Worktree: " + _wtClip(msg, 200)); } catch (eWT0) {}
+              loadWorktreePanel();
+              return;
+            }
+            var commit = String(r.commit || "");
+            var note = "Merged: " + commit;
+            try { showToast(note); } catch (eWT2) {}
+            _wtNotice = note;
+            _wtSetButtonsDisabled(false);
+            loadWorktreePanel();
+          }).catch(function (e) {
+            if (!_wtStill(myOp, sid)) return;
+            var em = "Merge error: " + ((e && e.message) || "error");
+            _wtErrNotice = _wtClip(em, 2000);
+            _wtSetButtonsDisabled(false);
+            try { showToast("Worktree: " + _wtClip(em, 200)); } catch (eWT0) {}
+            loadWorktreePanel();
+          });
+        };
+
+        var rejectBtn = el("button", "wt-btn wt-danger", "Reject");
+        rejectBtn.type = "button";
+        rejectBtn.id = "wtReject";
+        rejectBtn.onclick = function () {
+          var okc = false;
+          try { okc = window.confirm("Reject and remove session worktree?\n" + wtPath); } catch (eWRC) { okc = false; }
+          if (!okc) return;
+          var myOp = ++_wtSeq;
+          _wtSetButtonsDisabled(true);
+          if (meta) meta.textContent = "reject…";
+          if (st) { st.textContent = ""; st.className = "wt-status"; }
+          fetchJSON("/session/worktree", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ sid: sid, action: "reject" }),
+            timeout: 60000
+          }).then(function (r) {
+            if (!_wtStill(myOp, sid)) return;
+            if (!r || r.ok === false) throw new Error((r && r.err) || "reject failed");
+            try { showToast("Worktree rejected"); } catch (eWT3) {}
+            _wtNotice = "Worktree rejected";
+            _wtSetButtonsDisabled(false);
+            loadWorktreePanel();
+          }).catch(function (e) {
+            if (!_wtStill(myOp, sid)) return;
+            _wtFail(st, "Reject error: " + ((e && e.message) || "error"));
+          });
+        };
+
         var rm = el("button", "wt-btn wt-danger", "Remove worktree");
         rm.type = "button";
         rm.id = "wtRemove";
@@ -15855,6 +16042,10 @@ function toolIntentText(name, args, ev) {
           _wtRunAction(sid, "remove", {}, rm, "Worktree removed");
         };
         var act = el("div", "wt-actions");
+        act.appendChild(diffBtn);
+        act.appendChild(testBtn);
+        act.appendChild(mergeBtn);
+        act.appendChild(rejectBtn);
         act.appendChild(rm);
         body.appendChild(act);
       } else {

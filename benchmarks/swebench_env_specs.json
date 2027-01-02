@@ -1,6 +1,40 @@
 {
   "schema_version": 1,
   "instances": {
+    "mwaskom__seaborn-3069": {
+      "python": "3.11",
+      "install": [
+        "-e",
+        ".",
+        "pytest<8",
+        "numpy<2",
+        "pandas<2",
+        "scipy",
+        "matplotlib<4",
+        "packaging"
+      ],
+      "env": {
+        "MPLBACKEND": "Agg"
+      },
+      "p2p_mode": "nodeids"
+    },
+    "mwaskom__seaborn-3187": {
+      "python": "3.11",
+      "install": [
+        "-e",
+        ".",
+        "pytest<8",
+        "numpy<2",
+        "pandas<2",
+        "scipy",
+        "matplotlib<4",
+        "packaging"
+      ],
+      "env": {
+        "MPLBACKEND": "Agg"
+      },
+      "p2p_mode": "nodeids"
+    },
     "pallets__flask-5014": {
       "python": "3.11",
       "install": [
@@ -14,6 +48,220 @@
         "blinker"
       ],
       "env": {},
+      "p2p_mode": "nodeids"
+    },
+    "psf__requests-1142": {
+      "python": "3.11",
+      "install": [
+        "-e",
+        ".",
+        "pytest<8",
+        "pytest-mock",
+        "trustme",
+        "cryptography",
+        "urllib3<2",
+        "chardet<6",
+        "idna<4",
+        "certifi",
+        "PySocks"
+      ],
+      "env": {},
+      "p2p_mode": "nodeids"
+    },
+    "psf__requests-1724": {
+      "python": "3.11",
+      "install": [
+        "-e",
+        ".",
+        "pytest<8",
+        "pytest-mock",
+        "trustme",
+        "cryptography",
+        "urllib3<2",
+        "chardet<6",
+        "idna<4",
+        "certifi",
+        "PySocks"
+      ],
+      "env": {},
+      "p2p_mode": "nodeids"
+    },
+    "psf__requests-1766": {
+      "python": "3.11",
+      "install": [
+        "-e",
+        ".",
+        "pytest<8",
+        "pytest-mock",
+        "trustme",
+        "cryptography",
+        "urllib3<2",
+        "chardet<6",
+        "idna<4",
+        "certifi",
+        "PySocks"
+      ],
+      "env": {},
+      "p2p_mode": "nodeids"
+    },
+    "psf__requests-1921": {
+      "python": "3.11",
+      "install": [
+        "-e",
+        ".",
+        "pytest<8",
+        "pytest-mock",
+        "trustme",
+        "cryptography",
+        "urllib3<2",
+        "chardet<6",
+        "idna<4",
+        "certifi",
+        "PySocks"
+      ],
+      "env": {},
+      "p2p_mode": "nodeids"
+    },
+    "psf__requests-2317": {
+      "python": "3.11",
+      "install": [
+        "-e",
+        ".",
+        "pytest<8",
+        "pytest-mock",
+        "trustme",
+        "cryptography",
+        "urllib3<2",
+        "chardet<6",
+        "idna<4",
+        "certifi",
+        "PySocks"
+      ],
+      "env": {},
+      "p2p_mode": "nodeids"
+    },
+    "psf__requests-2931": {
+      "python": "3.11",
+      "install": [
+        "-e",
+        ".",
+        "pytest<8",
+        "pytest-mock",
+        "trustme",
+        "cryptography",
+        "urllib3<2",
+        "chardet<6",
+        "idna<4",
+        "certifi",
+        "PySocks"
+      ],
+      "env": {},
+      "p2p_mode": "nodeids"
+    },
+    "psf__requests-5414": {
+      "python": "3.11",
+      "install": [
+        "-e",
+        ".",
+        "pytest<8",
+        "pytest-mock",
+        "trustme",
+        "cryptography",
+        "urllib3<2",
+        "chardet<6",
+        "idna<4",
+        "certifi",
+        "PySocks"
+      ],
+      "env": {},
+      "p2p_mode": "nodeids"
+    },
+    "psf__requests-6028": {
+      "python": "3.11",
+      "install": [
+        "-e",
+        ".",
+        "pytest<8",
+        "pytest-mock",
+        "trustme",
+        "cryptography",
+        "urllib3<2",
+        "chardet<6",
+        "idna<4",
+        "certifi",
+        "PySocks"
+      ],
+      "env": {},
+      "p2p_mode": "nodeids"
+    },
+    "pylint-dev__pylint-4551": {
+      "python": "3.11",
+      "install": [
+        "-e",
+        ".",
+        "pytest<8",
+        "astroid",
+        "isort",
+        "tomlkit",
+        "platformdirs",
+        "typing-extensions",
+        "setuptools-scm"
+      ],
+      "env": {
+        "SETUPTOOLS_SCM_PRETEND_VERSION": "2.12.2"
+      },
+      "p2p_mode": "files"
+    },
+    "pylint-dev__pylint-4604": {
+      "python": "3.11",
+      "install": [
+        "-e",
+        ".",
+        "pytest<8",
+        "astroid",
+        "isort",
+        "tomlkit",
+        "platformdirs",
+        "typing-extensions",
+        "setuptools-scm"
+      ],
+      "env": {
+        "SETUPTOOLS_SCM_PRETEND_VERSION": "2.13.0"
+      },
+      "p2p_mode": "files"
+    },
+    "pytest-dev__pytest-10051": {
+      "python": "3.11",
+      "install": [
+        "-e",
+        ".",
+        "pluggy",
+        "iniconfig",
+        "packaging",
+        "tomli",
+        "exceptiongroup",
+        "hypothesis<7"
+      ],
+      "env": {
+        "SETUPTOOLS_SCM_PRETEND_VERSION": "6.2.5"
+      },
+      "p2p_mode": "nodeids"
+    },
+    "pytest-dev__pytest-10081": {
+      "python": "3.11",
+      "install": [
+        "-e",
+        ".",
+        "pluggy",
+        "iniconfig",
+        "packaging",
+        "tomli",
+        "exceptiongroup",
+        "hypothesis<7"
+      ],
+      "env": {
+        "SETUPTOOLS_SCM_PRETEND_VERSION": "6.2.3"
+      },
       "p2p_mode": "nodeids"
     },
     "pytest-dev__pytest-10356": {
@@ -32,6 +280,74 @@
         "SETUPTOOLS_SCM_PRETEND_VERSION": "7.2.0"
       },
       "p2p_mode": "files"
+    },
+    "pytest-dev__pytest-5262": {
+      "python": "3.11",
+      "install": [
+        "-e",
+        ".",
+        "pluggy",
+        "iniconfig",
+        "packaging",
+        "tomli",
+        "exceptiongroup",
+        "hypothesis<7"
+      ],
+      "env": {
+        "SETUPTOOLS_SCM_PRETEND_VERSION": "5.4.3"
+      },
+      "p2p_mode": "files"
+    },
+    "pytest-dev__pytest-5631": {
+      "python": "3.11",
+      "install": [
+        "-e",
+        ".",
+        "pluggy",
+        "iniconfig",
+        "packaging",
+        "tomli",
+        "exceptiongroup",
+        "hypothesis<7"
+      ],
+      "env": {
+        "SETUPTOOLS_SCM_PRETEND_VERSION": "5.4.3"
+      },
+      "p2p_mode": "nodeids"
+    },
+    "pytest-dev__pytest-5787": {
+      "python": "3.11",
+      "install": [
+        "-e",
+        ".",
+        "pluggy",
+        "iniconfig",
+        "packaging",
+        "tomli",
+        "exceptiongroup",
+        "hypothesis<7"
+      ],
+      "env": {
+        "SETUPTOOLS_SCM_PRETEND_VERSION": "5.4.3"
+      },
+      "p2p_mode": "nodeids"
+    },
+    "pytest-dev__pytest-5809": {
+      "python": "3.11",
+      "install": [
+        "-e",
+        ".",
+        "pluggy",
+        "iniconfig",
+        "packaging",
+        "tomli",
+        "exceptiongroup",
+        "hypothesis<7"
+      ],
+      "env": {
+        "SETUPTOOLS_SCM_PRETEND_VERSION": "5.4.2"
+      },
+      "p2p_mode": "nodeids"
     }
   }
 }

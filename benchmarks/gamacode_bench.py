@@ -242,6 +242,20 @@ def _load_tasks(path=None):
     return out
 
 
+def _load_suite(path=None):
+    """Read optional top-level suite string from a tasks document, else default SUITE."""
+    try:
+        with open(str(path or DEFAULT_TASKS), "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except Exception:
+        return SUITE
+    if isinstance(data, dict) and isinstance(data.get("suite"), str):
+        suite = data["suite"].strip()
+        if suite:
+            return suite
+    return SUITE
+
+
 def _test_cmd(task):
     # -I -s isolates from PYTHON* env/user site; -B avoids writing __pycache__.
     return [str(sys.executable), "-E", "-s", "-B"] + [str(x) for x in task["test_cmd"][1:]]
@@ -443,6 +457,7 @@ def _health_summary(health):
 
 def run_benchmark(args):
     tasks = _load_tasks(args.tasks)
+    suite = _load_suite(args.tasks)
     if args.only:
         wanted = set(x.strip() for x in args.only.split(",") if x.strip())
         tasks = [t for t in tasks if t.get("id") in wanted]
@@ -491,7 +506,7 @@ def run_benchmark(args):
                 error_kinds[k] = error_kinds.get(k, 0) + 1
         rep = {
             "schema_version": 1,
-            "suite": SUITE,
+            "suite": suite,
             "run_id": run_id,
             "started_at": started,
             "duration_ms": int(round((time.perf_counter() - t_all) * 1000)),
@@ -521,7 +536,7 @@ def run_benchmark(args):
         os.replace(str(tmp), str(out))
 
     print("GAMACODE bench suite=%s server=%s ver=%s build=%s mode=%s" % (
-        SUITE, base_url, health.get("ver"), health.get("build"), args.permission_mode))
+        suite, base_url, health.get("ver"), health.get("build"), args.permission_mode))
     for task in tasks:
         tid = str(task["id"])
         root = pathlib.Path(tempfile.mkdtemp(prefix="gamacode-bench-%s-" % tid))

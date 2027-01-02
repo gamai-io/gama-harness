@@ -33,6 +33,7 @@ STORE_VERSION = 1
 
 _THREAD_LOCKS = {}
 _THREAD_LOCKS_GUARD = threading.Lock()
+_SQLITE_INIT_LOCK = threading.RLock()
 
 
 def _repo_workdir():
@@ -288,11 +289,14 @@ def _quarantine_sqlite(path):
 
 
 def _sqlite_init_conn(path):
-    conn = sqlite3.connect(path, timeout=10)
+    conn = sqlite3.connect(path, timeout=30)
     conn.isolation_level = None
     try:
-        conn.execute("PRAGMA busy_timeout=10000")
-        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA busy_timeout=30000")
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+        except sqlite3.OperationalError:
+            pass
         conn.execute("PRAGMA synchronous=NORMAL")
         conn.execute("PRAGMA temp_store=MEMORY")
         conn.execute(
@@ -315,20 +319,32 @@ def _sqlite_conn(base=None):
     _ensure_dir(d)
     if os.path.islink(path):
         raise ValueError("sqlite db is a symlink")
-    for attempt in range(2):
-        try:
-            conn = _sqlite_init_conn(path)
-            _chmod_sqlite(path)
-            return conn
-        except sqlite3.DatabaseError:
-            if attempt == 0:
-                try:
-                    _quarantine_sqlite(path)
-                except Exception:
-                    pass
-                continue
-            raise
-    raise sqlite3.DatabaseError("sqlite open failed")
+    with _SQLITE_INIT_LOCK:
+        last_ex = None
+        for attempt in range(8):
+            try:
+                conn = _sqlite_init_conn(path)
+                _chmod_sqlite(path)
+                return conn
+            except sqlite3.OperationalError as ex:
+                last_ex = ex
+                msg = str(ex).lower()
+                if "locked" in msg or "busy" in msg or "no such table" in msg:
+                    time.sleep(0.02 * (attempt + 1))
+                    continue
+                raise
+            except sqlite3.DatabaseError as ex:
+                last_ex = ex
+                if attempt == 0:
+                    try:
+                        _quarantine_sqlite(path)
+                    except Exception:
+                        pass
+                    continue
+                raise
+        if last_ex is not None:
+            raise last_ex
+        raise sqlite3.DatabaseError("sqlite open failed")
 
 
 def _parse_row_msgs(raw, sid=None):
@@ -766,45 +782,56 @@ def append_messages(sid, msgs, base=None):
         new.append(m)
     if sqlite_enabled():
         path = sqlite_path(base)
-        conn = None
-        try:
-            conn = _sqlite_conn(base)
-            conn.execute("BEGIN IMMEDIATE")
+        last_ex = None
+        for attempt in range(8):
+            conn = None
             try:
-                row = conn.execute(
-                    "SELECT messages, v FROM sessions WHERE sid = ?", (s,)
-                ).fetchone()
-                cur = []
-                if row and row[1] == STORE_VERSION:
-                    parsed = _parse_row_msgs(row[0])
-                    if parsed is not None:
-                        cur = parsed
-                combined = cur + new
-                cap = _hist_max()
-                if cap and cap > 0 and len(combined) > cap:
-                    combined = combined[-cap:]
-                conn.execute(
-                    "INSERT INTO sessions (sid, messages, ts, v) VALUES (?, ?, ?, ?) "
-                    "ON CONFLICT(sid) DO UPDATE SET messages=excluded.messages, "
-                    "ts=excluded.ts, v=excluded.v",
-                    (s, json.dumps(combined, ensure_ascii=False, default=str),
-                     time.time(), STORE_VERSION),
-                )
-                conn.execute("COMMIT")
-            except Exception:
+                conn = _sqlite_conn(base)
+                conn.execute("BEGIN IMMEDIATE")
                 try:
-                    conn.execute("ROLLBACK")
+                    row = conn.execute(
+                        "SELECT messages, v FROM sessions WHERE sid = ?", (s,)
+                    ).fetchone()
+                    cur = []
+                    if row and row[1] == STORE_VERSION:
+                        parsed = _parse_row_msgs(row[0])
+                        if parsed is not None:
+                            cur = parsed
+                    combined = cur + new
+                    cap = _hist_max()
+                    if cap and cap > 0 and len(combined) > cap:
+                        combined = combined[-cap:]
+                    conn.execute(
+                        "INSERT INTO sessions (sid, messages, ts, v) VALUES (?, ?, ?, ?) "
+                        "ON CONFLICT(sid) DO UPDATE SET messages=excluded.messages, "
+                        "ts=excluded.ts, v=excluded.v",
+                        (s, json.dumps(combined, ensure_ascii=False, default=str),
+                         time.time(), STORE_VERSION),
+                    )
+                    conn.execute("COMMIT")
                 except Exception:
-                    pass
+                    try:
+                        conn.execute("ROLLBACK")
+                    except Exception:
+                        pass
+                    raise
+                _chmod_sqlite(path)
+                return len(combined)
+            except sqlite3.OperationalError as ex:
+                last_ex = ex
+                msg = str(ex).lower()
+                if ("locked" in msg or "busy" in msg) and attempt < 7:
+                    time.sleep(0.02 * (attempt + 1))
+                    continue
                 raise
-            _chmod_sqlite(path)
-            return len(combined)
-        finally:
-            if conn is not None:
-                try:
-                    conn.close()
-                except Exception:
-                    pass
+            finally:
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+        if last_ex is not None:
+            raise last_ex
     return _append_file(s, new, base)
 
 

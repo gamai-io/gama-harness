@@ -42,6 +42,70 @@ manifest validation/dry-run adapter, see `benchmarks/swebench_adapter.py` (`--li
 `--dry-run`); it does not run models or claim live SWE-bench results.
 Token is sent only over HTTPS or loopback HTTP; cross-origin redirects are blocked.
 Exit code is 0 only when the run completes with no failed/error/invalid tasks.
+Tasks JSON documents may have an optional top-level `"suite"` string; the report and
+startup banner use it, defaulting to `local-coding-v1` when absent.
+
+## SWE-bench Verified mini20 env specs
+
+`benchmarks/swebench_env_specs.json` configures all **20/20** mini20 instances. Only
+**2 are live-verified locally** (`pallets__flask-5014` and
+`pytest-dev__pytest-10356`); the other **18 are best-effort, unverified** environment
+specs until a real `--prepare-only` / `--live` run succeeds on those instances. They
+may need dependency or mode adjustments. Validate offline with:
+
+```bash
+python3 benchmarks/swebench_adapter.py --dry-run --out /tmp/swe_dry.json
+```
+
+This adapter is a local host-venv grader approximation, **not** the official
+SWE-bench Docker harness, and **never claim official results** from it.
+
+## Terminal-Bench-style local slice
+
+`benchmarks/terminal_bench_slice.json` (`terminal-coding-slice-v1`) is a local
+terminal-style coding slice with five deterministic, sleep-free, network-free tasks
+(log awk/grep-like summary, POSIX shell quoting and exit codes, CSV-to-JSON quoting,
+build shell script regeneration, dry-run symlink-safe cleanup). It is **NOT official
+Terminal-Bench** and is not a leaderboard. Use `benchmarks/terminal_bench_adapter.py`:
+
+```bash
+python3 benchmarks/terminal_bench_adapter.py --dry-run   # offline JSON manifest summary
+python3 benchmarks/terminal_bench_adapter.py --list      # same offline manifest summary
+python3 benchmarks/terminal_bench_adapter.py --run --url http://127.0.0.1:7125 \
+  --token "$GAMA_HARNESS_TOKEN" --model deepseek-flash --out /tmp/terminal.json --sanitize-out
+```
+
+`--run` forwards arguments (including `--only`, `--url`, `--token`, `--model`, `--out`,
+`--sanitize-out`, `--keep`, `--json`, `--list`) to `gamacode_bench.main` with
+`--tasks <slice>`. Dry-run is offline; it validates tasks via
+`gamacode_bench._load_tasks` and prints JSON with suite, count, tasks, SHA-256 and limits.
+
+## Same-model OpenCode comparison
+
+`benchmarks/compare_opencode.py` compares the same tasks with the same explicitly
+named model between GAMA (`gamacode_bench.py`) and standalone OpenCode (`opencode run
+--standalone --auto`) on the OpenCode side. It is **not a leaderboard**; results are
+local and only comparable when tasks, model and environment match. Dry-run is offline
+by default (checks `opencode --version` locally; `--check-health` opts into a GAMA
+`/health` request):
+
+```bash
+python3 benchmarks/compare_opencode.py --dry-run --json \
+  --model deepseek-flash --out /tmp/compare_plan.json
+python3 benchmarks/compare_opencode.py --run --model deepseek-flash \
+  --url http://127.0.0.1:7125 --token "$GAMA_HARNESS_TOKEN" \
+  --out /tmp/compare.json --json
+```
+
+Dry-run emits a sanitized JSON plan (suite `<tasks suite>-vs-opencode`, versions,
+commands/prompt templates, tasks, provenance with SHA-256 and token-redacted argv).
+`--run` requires a non-empty explicit model (`--model` or `GAMA_BENCH_MODEL`), runs the
+GAMA side with `--sanitize-out`, then runs OpenCode per task with a scrubbed
+environment (GAMA_*/HARNESS_* tokens removed, HOME/XDG/provider keys kept), checks the
+baseline first, scores in a restored-test copy, times out hung commands safely, and
+reports per-task statuses plus side-by-side pass rates/wall_ms. Auth/CLI failures are
+recorded honestly as errors and exit non-zero. Raw prompts/prose and tokens are never
+written to the report.
 
 ## Tasks
 

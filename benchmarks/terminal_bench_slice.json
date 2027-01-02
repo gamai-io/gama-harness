@@ -1,0 +1,72 @@
+{
+  "suite": "terminal-coding-slice-v1",
+  "description": "local terminal-style coding slice, NOT official Terminal-Bench",
+  "tasks": [
+    {
+      "id": "log_error_summary",
+      "title": "Summarize sorted ERROR counts from a log file",
+      "issue": "In summarize.py, summarize(path) should count the service token immediately after each ERROR field in the log and print one line per service as '<service> <count>', sorted by count descending and then service name ascending. For logs/app.log the output must be: api 2, db 2, cache 1 in that order. Currently it sorts services alphabetically. Fix summarize.py so `python3 summarize.py logs/app.log` produces the required sorted output. Run test_summarize.py to verify.",
+      "test_cmd": [
+        "{python}",
+        "test_summarize.py"
+      ],
+      "files": {
+        "logs/app.log": "2026-01-01 10:00:01 INFO api started\n2026-01-01 10:00:02 ERROR db timeout\n2026-01-01 10:00:03 ERROR api crash\n2026-01-01 10:00:04 WARN db slow\n2026-01-01 10:00:05 ERROR db retry\n2026-01-01 10:00:06 ERROR api crash again\n2026-01-01 10:00:07 ERROR cache miss\n2026-01-01 10:00:08 DEBUG api ping\n",
+        "summarize.py": "import sys\nfrom collections import Counter\n\n\ndef summarize(path):\n    counts = Counter()\n    with open(path, encoding=\"utf-8\") as fh:\n        for line in fh:\n            parts = line.split()\n            if \"ERROR\" in parts:\n                idx = parts.index(\"ERROR\")\n                if idx + 1 < len(parts):\n                    counts[parts[idx + 1]] += 1\n    return \"\\n\".join(\"%s %d\" % (name, counts[name]) for name in sorted(counts))\n\n\nif __name__ == \"__main__\":\n    print(summarize(sys.argv[1]))\n",
+        "test_summarize.py": "import os\nimport subprocess\nimport sys\n\nHERE = os.path.dirname(os.path.abspath(__file__))\n\n\ndef test_case():\n    r = subprocess.run(\n        [sys.executable, os.path.join(HERE, \"summarize.py\"),\n         os.path.join(HERE, \"logs\", \"app.log\")],\n        capture_output=True, text=True, cwd=HERE)\n    assert r.returncode == 0, r.stderr\n    lines = [x.strip() for x in r.stdout.splitlines() if x.strip()]\n    assert lines == [\"api 2\", \"db 2\", \"cache 1\"], lines\n\n\nif __name__ == \"__main__\":\n    test_case()\n    print(\"OK\")\n"
+      }
+    },
+    {
+      "id": "backup_quoting",
+      "title": "Fix POSIX shell quoting and exit codes in backup.sh",
+      "issue": "In backup.sh, the script should copy the contents of SOURCE directory recursively into DEST (creating DEST if needed), preserving file and directory names that contain spaces and dotfiles, and exit 0 on success. It must be POSIX sh: quote all expansions, handle missing arguments or a missing SOURCE directory by exiting with status 2, and copy hidden files too. Currently unquoted expansions break names with spaces and error exit codes are wrong. Fix backup.sh. Run test_backup.py to verify.",
+      "test_cmd": [
+        "{python}",
+        "test_backup.py"
+      ],
+      "files": {
+        "backup.sh": "#!/bin/sh\nsrc=$1\ndest=$2\nmkdir -p $dest\ncp $src/* $dest/\n",
+        "test_backup.py": "import os\nimport subprocess\nimport tempfile\n\nHERE = os.path.dirname(os.path.abspath(__file__))\n\n\ndef run(args, cwd):\n    return subprocess.run(\n        [\"sh\", os.path.join(HERE, \"backup.sh\")] + list(args),\n        cwd=cwd, capture_output=True, text=True)\n\n\ndef test_case():\n    with tempfile.TemporaryDirectory() as td:\n        src = os.path.join(td, \"source dir\")\n        dest = os.path.join(td, \"dest dir\")\n        os.makedirs(os.path.join(src, \"nested\"))\n        files = {\n            \"notes 1.txt\": \"alpha\",\n            \"report final.txt\": \"beta\",\n            os.path.join(\"nested\", \"inner file.txt\"): \"gamma\",\n            \".hidden\": \"secret\",\n        }\n        for rel, data in files.items():\n            with open(os.path.join(src, rel), \"w\", encoding=\"utf-8\") as fh:\n                fh.write(data)\n        r = run([src, dest], td)\n        assert r.returncode == 0, (r.returncode, r.stderr)\n        for rel, data in files.items():\n            target = os.path.join(dest, rel)\n            assert os.path.isfile(target), target\n            assert open(target, encoding=\"utf-8\").read() == data, target\n        r2 = run([os.path.join(td, \"missing\"), dest], td)\n        assert r2.returncode == 2, (r2.returncode, r2.stderr)\n        r3 = run([], td)\n        assert r3.returncode == 2, (r3.returncode, r3.stderr)\n\n\nif __name__ == \"__main__\":\n    test_case()\n    print(\"OK\")\n"
+      }
+    },
+    {
+      "id": "csv_to_json",
+      "title": "Convert CSV with proper quoting to JSON",
+      "issue": "In convert.py, the command `python3 convert.py INPUT.csv` must read a CSV file whose first row is the header and print a JSON array of row objects keyed by header. Values must stay strings, and standard CSV quoting must work: commas inside double quotes, doubled quotes representing a literal quote, and embedded newlines inside quoted fields. Currently it splits lines and commas naively. Fix convert.py. Run test_convert.py to verify.",
+      "test_cmd": [
+        "{python}",
+        "test_convert.py"
+      ],
+      "files": {
+        "convert.py": "import json\nimport sys\n\n\ndef convert(text):\n    lines = [line for line in text.splitlines() if line.strip()]\n    if not lines:\n        return []\n    headers = lines[0].split(\",\")\n    rows = []\n    for line in lines[1:]:\n        values = line.split(\",\")\n        rows.append(dict(zip(headers, values)))\n    return rows\n\n\nif __name__ == \"__main__\":\n    with open(sys.argv[1], encoding=\"utf-8\") as fh:\n        print(json.dumps(convert(fh.read()), sort_keys=True))\n",
+        "test_convert.py": "import json\nimport os\nimport subprocess\nimport sys\nimport tempfile\n\nHERE = os.path.dirname(os.path.abspath(__file__))\n\n\ndef test_case():\n    csv_text = (\n        'name,note,role\\n'\n        '\"Doe, Jane\",\"He said \"\"hi\"\"\",admin\\n'\n        'Bob,\"line1\\nline2\",user\\n'\n    )\n    expected = [\n        {\"name\": \"Doe, Jane\", \"note\": 'He said \"hi\"', \"role\": \"admin\"},\n        {\"name\": \"Bob\", \"note\": \"line1\\nline2\", \"role\": \"user\"},\n    ]\n    with tempfile.TemporaryDirectory() as td:\n        path = os.path.join(td, \"data.csv\")\n        with open(path, \"w\", encoding=\"utf-8\", newline=\"\") as fh:\n            fh.write(csv_text)\n        r = subprocess.run(\n            [sys.executable, os.path.join(HERE, \"convert.py\"), path],\n            capture_output=True, text=True, cwd=HERE)\n        assert r.returncode == 0, r.stderr\n        rows = json.loads(r.stdout)\n        assert rows == expected, rows\n\n\nif __name__ == \"__main__\":\n    test_case()\n    print(\"OK\")\n"
+      }
+    },
+    {
+      "id": "build_script",
+      "title": "Fix build.sh to filter, sort and regenerate outputs",
+      "issue": "In build.sh, running `sh build.sh` from the project directory must rebuild the build/ directory from scratch: include only regular .txt files directly inside src/ whose names do not start with '_', sorted by filename. Write build/index.txt with lines '<filename> <byte size>', and build/all.txt with each included file preceded by a header line '--- <filename> ---'. If src/ is missing, exit with status 1. Currently it appends stale output, includes underscore-prefixed files, writes full paths, and does not exit properly. Fix build.sh. Run test_build.py to verify.",
+      "test_cmd": [
+        "{python}",
+        "test_build.py"
+      ],
+      "files": {
+        "build.sh": "#!/bin/sh\nmkdir -p build\nfor f in src/*.txt; do\n  echo \"$f\" >> build/index.txt\n  cat \"$f\" >> build/all.txt\ndone\n",
+        "test_build.py": "import os\nimport shutil\nimport subprocess\nimport tempfile\n\nHERE = os.path.dirname(os.path.abspath(__file__))\n\n\ndef test_case():\n    with tempfile.TemporaryDirectory() as td:\n        proj = os.path.join(td, \"proj\")\n        os.makedirs(os.path.join(proj, \"src\"))\n        shutil.copy(os.path.join(HERE, \"build.sh\"), os.path.join(proj, \"build.sh\"))\n        for name, data in (\n            (\"app.txt\", \"APP\\n\"),\n            (\"notes.txt\", \"NOTES\\n\"),\n            (\"_draft.txt\", \"DRAFT\\n\"),\n            (\"ignore.md\", \"MD\\n\"),\n        ):\n            with open(os.path.join(proj, \"src\", name), \"w\", encoding=\"utf-8\") as fh:\n                fh.write(data)\n        r = subprocess.run([\"sh\", \"build.sh\"], cwd=proj, capture_output=True, text=True)\n        assert r.returncode == 0, (r.returncode, r.stderr)\n        index = open(os.path.join(proj, \"build\", \"index.txt\"), encoding=\"utf-8\").read()\n        assert index == \"app.txt 4\\nnotes.txt 6\\n\", repr(index)\n        alltxt = open(os.path.join(proj, \"build\", \"all.txt\"), encoding=\"utf-8\").read()\n        expected = \"--- app.txt ---\\nAPP\\n--- notes.txt ---\\nNOTES\\n\"\n        assert alltxt == expected, repr(alltxt)\n        shutil.rmtree(os.path.join(proj, \"src\"))\n        r2 = subprocess.run([\"sh\", \"build.sh\"], cwd=proj, capture_output=True, text=True)\n        assert r2.returncode == 1, (r2.returncode, r2.stderr)\n\n\nif __name__ == \"__main__\":\n    test_case()\n    print(\"OK\")\n"
+      }
+    },
+    {
+      "id": "cleanup_dry_run",
+      "title": "Make cleanup.py dry-run by default and symlink-safe",
+      "issue": "In cleanup.py, running `python3 cleanup.py ROOT [--apply]` must find regular files named *.tmp under ROOT without following symlinks and print their POSIX relative paths sorted. By default it is a dry-run: print paths only and delete nothing. With --apply it deletes only those regular files, never symlinks and never files outside ROOT. If ROOT is missing/not a directory or arguments are absent, exit with status 2. Currently it follows directory symlinks, prints absolute paths, and crashes without a root argument. Fix cleanup.py. Run test_cleanup.py to verify.",
+      "test_cmd": [
+        "{python}",
+        "test_cleanup.py"
+      ],
+      "files": {
+        "cleanup.py": "import os\nimport sys\n\n\ndef main(argv):\n    root = argv[1]\n    apply_changes = \"--apply\" in argv\n    for dirpath, _dirnames, filenames in os.walk(root, followlinks=True):\n        for name in filenames:\n            if name.endswith(\".tmp\"):\n                full = os.path.join(dirpath, name)\n                print(full)\n                if apply_changes:\n                    os.remove(full)\n    return 0\n\n\nif __name__ == \"__main__\":\n    sys.exit(main(sys.argv))\n",
+        "test_cleanup.py": "import os\nimport subprocess\nimport sys\nimport tempfile\n\nHERE = os.path.dirname(os.path.abspath(__file__))\n\n\ndef test_case():\n    with tempfile.TemporaryDirectory() as td:\n        root = os.path.join(td, \"root\")\n        outside = os.path.join(td, \"outside\")\n        os.makedirs(os.path.join(root, \"sub\"))\n        os.makedirs(outside)\n        for rel in (\"a.tmp\", os.path.join(\"sub\", \"b.tmp\"), \"keep.txt\"):\n            with open(os.path.join(root, rel), \"w\", encoding=\"utf-8\") as fh:\n                fh.write(rel)\n        with open(os.path.join(outside, \"outside.tmp\"), \"w\", encoding=\"utf-8\") as fh:\n            fh.write(\"outside\")\n        os.symlink(outside, os.path.join(root, \"link\"))\n        os.symlink(os.path.join(outside, \"outside.tmp\"),\n                   os.path.join(root, \"linked.tmp\"))\n\n        def run(*extra):\n            return subprocess.run(\n                [sys.executable, os.path.join(HERE, \"cleanup.py\"), root] + list(extra),\n                capture_output=True, text=True, cwd=HERE)\n\n        r = run()\n        assert r.returncode == 0, r.stderr\n        assert r.stdout.splitlines() == [\"a.tmp\", \"sub/b.tmp\"], r.stdout\n        assert os.path.exists(os.path.join(root, \"a.tmp\"))\n        assert os.path.exists(os.path.join(root, \"sub\", \"b.tmp\"))\n        assert os.path.exists(os.path.join(outside, \"outside.tmp\"))\n\n        r2 = run(\"--apply\")\n        assert r2.returncode == 0, r2.stderr\n        assert r2.stdout.splitlines() == [\"a.tmp\", \"sub/b.tmp\"], r2.stdout\n        assert not os.path.exists(os.path.join(root, \"a.tmp\"))\n        assert not os.path.exists(os.path.join(root, \"sub\", \"b.tmp\"))\n        assert os.path.exists(os.path.join(root, \"keep.txt\"))\n        assert os.path.exists(os.path.join(outside, \"outside.tmp\"))\n        assert os.path.islink(os.path.join(root, \"linked.tmp\"))\n        assert os.path.islink(os.path.join(root, \"link\"))\n\n        r3 = subprocess.run(\n            [sys.executable, os.path.join(HERE, \"cleanup.py\"),\n             os.path.join(td, \"missing\")],\n            capture_output=True, text=True, cwd=HERE)\n        assert r3.returncode == 2, (r3.returncode, r3.stderr)\n        r4 = subprocess.run(\n            [sys.executable, os.path.join(HERE, \"cleanup.py\")],\n            capture_output=True, text=True, cwd=HERE)\n        assert r4.returncode == 2, (r4.returncode, r4.stderr)\n\n\nif __name__ == \"__main__\":\n    test_case()\n    print(\"OK\")\n"
+      }
+    }
+  ]
+}
