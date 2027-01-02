@@ -387,6 +387,25 @@ def tool_subagent(harness, task, kind="", agent="", model=None, max_steps=None, 
             _PPsub = None
     except Exception:
         _PMsub = None
+    # BATCH 184: propagate agent frontmatter temperature into child LLM calls via contextvar
+    _sub_temp_val = (_at_prof.get("temperature") if isinstance(_at_prof, dict) else None)
+    try:
+        import contextlib as _contextlib
+        if _sub_temp_val is not None:
+            from gama_core.agent.agent_profile import temperature_scope as _temperature_scope
+            _temp_cm = _temperature_scope(_sub_temp_val)
+            try:
+                log("SUBAGENT_TEMPERATURE_V1: sub=%s temperature=%s" % (sub_sid, _sub_temp_val))
+            except Exception:
+                pass
+        else:
+            _temp_cm = _contextlib.nullcontext()
+    except Exception:
+        try:
+            import contextlib as _contextlib
+            _temp_cm = _contextlib.nullcontext()
+        except Exception:
+            _temp_cm = None
     try:
         _to_sub = float(_SUBAGENT_TIMEOUT)
         if _deadline_ts is not None:
@@ -394,8 +413,13 @@ def tool_subagent(harness, task, kind="", agent="", model=None, max_steps=None, 
                 _to_sub = max(5.0, min(_to_sub, float(_deadline_ts) - time.time()))
             except Exception:
                 pass
-        r = _run_agent_bounded(task_run, sid=sub_sid, max_steps=ms,
-                               model=(str(_sub_model_arg) if _sub_model_arg else None), timeout=_to_sub)
+        if _temp_cm is not None:
+            with _temp_cm:
+                r = _run_agent_bounded(task_run, sid=sub_sid, max_steps=ms,
+                                       model=(str(_sub_model_arg) if _sub_model_arg else None), timeout=_to_sub)
+        else:
+            r = _run_agent_bounded(task_run, sid=sub_sid, max_steps=ms,
+                                   model=(str(_sub_model_arg) if _sub_model_arg else None), timeout=_to_sub)
     except Exception as e:
         r = {"ok": False, "say": "subagent error: %s" % str(e)[:160], "steps": 0}
     finally:

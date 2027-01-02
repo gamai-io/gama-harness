@@ -5,6 +5,12 @@ def llm_chat_stream(harness, messages, tools=None, tool_choice=None, model=None,
     """MODEL_FALLBACK_V1 (2026-11-12): same as llm_chat wrapper, for stream.
     Retry only if nothing was emitted (so text isn't duplicated)."""
     h = harness
+    if temperature is None:  # BATCH 184: ambient agent temperature fallback
+        try:
+            from gama_core.agent.agent_profile import effective_temperature as _effective_temperature
+            temperature = _effective_temperature()
+        except Exception:
+            pass
     _llm_chat_stream_core = h._llm_chat_stream_core
     _model_canonical = h._model_canonical
     _model_fail_reason = h._model_fail_reason

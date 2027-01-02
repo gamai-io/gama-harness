@@ -5,6 +5,8 @@ temperature fields. Never raises on bad input; returns safe defaults.
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import math
 
 __all__ = [
@@ -14,7 +16,14 @@ __all__ = [
     "normalize_agent_mode",
     "is_full_access_tools",
     "resolve_agent_profile",
+    "CURRENT_TEMPERATURE",
+    "current_temperature",
+    "effective_temperature",
+    "temperature_scope",
 ]
+
+# BATCH 184: ambient agent temperature propagated into LLM requests.
+CURRENT_TEMPERATURE = contextvars.ContextVar("gama_agent_temperature", default=None)
 
 _PERM_ALIASES = {
     "default": "default",
@@ -144,6 +153,45 @@ def parse_temperature(value, default=None):
         return None
     except Exception:
         return None
+
+
+def current_temperature():
+    """Return the ambient agent temperature float, or None. Never raises."""
+    try:
+        return CURRENT_TEMPERATURE.get()
+    except Exception:
+        return None
+
+
+def effective_temperature(temperature=None):
+    """Explicit temperature wins unchanged; else ambient CURRENT_TEMPERATURE (float|None)."""
+    try:
+        if temperature is not None:
+            return temperature
+        return parse_temperature(CURRENT_TEMPERATURE.get(), default=None)
+    except Exception:
+        return None
+
+
+@contextlib.contextmanager
+def temperature_scope(temperature):
+    """Set ambient temperature to parsed float (or None if invalid); reset on exit."""
+    try:
+        _parsed = parse_temperature(temperature, default=None)
+    except Exception:
+        _parsed = None
+    try:
+        _token = CURRENT_TEMPERATURE.set(_parsed)
+    except Exception:
+        _token = None
+    try:
+        yield _parsed
+    finally:
+        try:
+            if _token is not None:
+                CURRENT_TEMPERATURE.reset(_token)
+        except Exception:
+            pass
 
 
 def normalize_agent_mode(value):

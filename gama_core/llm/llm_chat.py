@@ -5,6 +5,12 @@ def llm_chat(harness, messages, tools=None, tool_choice=None, model=None, timeou
     """MODEL_FALLBACK_V1 (2026-11-12): override model koji padne na timeout/403/429/5xx
     -> JEDAN retry na default (deepseek-flash). 400/validacija/safety se NE retry-uje."""
     h = harness
+    if temperature is None:  # BATCH 184: ambient agent temperature fallback
+        try:
+            from gama_core.agent.agent_profile import effective_temperature as _effective_temperature
+            temperature = _effective_temperature()
+        except Exception:
+            pass
     _cost_track = h._cost_track
     _llm_chat_core = h._llm_chat_core
     _model_canonical = h._model_canonical

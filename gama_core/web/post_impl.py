@@ -2782,8 +2782,8 @@ class _ExtractedHarnessHandlerMethods:
                 return _http_json(self, 200, {"ok": True, "sid": _wsid, "worktree": _wpath_st,
                                               "branch": str(_wm.get("branch") or ""), "repo": _wrepo_st,
                                               "git": _ginfo})
-            if _wact not in ("create", "remove"):
-                return _http_json(self, 400, {"ok": False, "err": "action must be status|create|remove"})
+            if _wact not in ("create", "remove", "diff", "test", "merge", "reject"):
+                return _http_json(self, 400, {"ok": False, "err": "action must be status|create|remove|diff|test|merge|reject"})
             try:
                 _wt_hash = __import__("hashlib").sha1(str(_wsid).encode("utf-8", "replace")).hexdigest()[:12]
             except Exception:
@@ -2880,6 +2880,64 @@ class _ExtractedHarnessHandlerMethods:
                 _sid_worktree_set(_wsid, None)
                 _sid_last_dir_clear(_wsid, _wcur_real)
                 return _http_json(self, 200, {"ok": True, "sid": _wsid, "removed": _wcur_real})
+            # WORKTREE_ACTIONS_V1: diff|test|merge|reject on session worktree
+            _wm = _sid_worktree_meta(_wsid)
+            _wcur = str(_wm.get("path") or "")
+            _wrepo_meta = str(_wm.get("repo") or "")
+            _wbranch = str(_wm.get("branch") or "")
+            try:
+                _wcur_real = os.path.realpath(_wcur)
+            except Exception:
+                _wcur_real = _wcur
+            if not _wcur or not _wcur_real.startswith(os.path.join(_wt_root, _wt_hash + "-")):
+                return _http_json(self, 403, {"ok": False, "err": "worktree does not belong to this session"})
+            if not _wrepo_meta or not os.path.isdir(_wrepo_meta):
+                return _http_json(self, 400, {"ok": False, "err": "worktree repo missing"})
+            try:
+                from gama_core.integrations import worktree_actions as _WTA
+            except Exception as _wte:
+                return _http_json(self, 500, {"ok": False, "err": "worktree actions unavailable: %s" % str(_wte)[:120]})
+            if _wact == "diff":
+                _wres = _WTA.worktree_diff(_wcur_real)
+                _wbody = dict(_wres) if isinstance(_wres, dict) else {"ok": False, "err": "diff failed"}
+                _out = {"ok": bool(_wbody.get("ok")), "sid": _wsid, "action": "diff"}
+                _out.update(_wbody)
+                return _http_json(self, 200 if _out.get("ok") else 400, _out)
+            if _wact == "test":
+                _wt_cmd = (_wb or {}).get("cmd")
+                _wt_to = (_wb or {}).get("timeout")
+                _wres = _WTA.worktree_test(_wcur_real, cmd=_wt_cmd, timeout=_wt_to)
+                _wbody = dict(_wres) if isinstance(_wres, dict) else {"ok": False, "err": "test failed"}
+                _out = {"ok": bool(_wbody.get("ok")), "sid": _wsid, "action": "test"}
+                _out.update(_wbody)
+                _code = 200 if "rc" in _out else 400
+                return _http_json(self, _code, _out)
+            if _wact == "merge":
+                _wt_msg = (_wb or {}).get("message")
+                _wt_cleanup = bool((_wb or {}).get("cleanup"))
+                _wres = _WTA.worktree_merge(_wrepo_meta, _wcur_real, _wbranch,
+                                            message=_wt_msg, cleanup=_wt_cleanup)
+                _wbody = dict(_wres) if isinstance(_wres, dict) else {"ok": False, "err": "merge failed"}
+                _out = {"ok": bool(_wbody.get("ok")), "sid": _wsid, "action": "merge"}
+                _out.update(_wbody)
+                if _out.get("ok"):
+                    if _out.get("merged") and _wt_cleanup:
+                        _sid_worktree_set(_wsid, None)
+                        _sid_last_dir_clear(_wsid, _wcur_real)
+                    return _http_json(self, 200, _out)
+                if _out.get("conflict") or _out.get("dirty"):
+                    return _http_json(self, 409, _out)
+                return _http_json(self, 400, _out)
+            # reject: remove worktree + delete branch (fail-open helper)
+            _wres = _WTA.worktree_reject(_wrepo_meta, _wcur_real, _wbranch)
+            _wbody = dict(_wres) if isinstance(_wres, dict) else {"ok": False, "err": "reject failed"}
+            _out = {"ok": bool(_wbody.get("ok")), "sid": _wsid, "rejected": True}
+            _out.update(_wbody)
+            if _out.get("ok"):
+                _sid_worktree_set(_wsid, None)
+                _sid_last_dir_clear(_wsid, _wcur_real)
+                return _http_json(self, 200, _out)
+            return _http_json(self, 400, _out)
         if path in ("/push/subscribe", "/push/unsubscribe", "/push/test"):  # WEBPUSH_API_V1
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})

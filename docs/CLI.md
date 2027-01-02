@@ -50,7 +50,7 @@ gama-tui --prompt "..."       # one-shot (combine with -c/-s to continue)
 gama-tui --health | --list-models | --list-approvals
 ```
 
-Ctrl+P opens the command palette; themes are selectable. `/permissions [mode]` (alias `/perm`) shows or sets the session permission mode (`default|plan|ask|acceptEdits|yolo`) through `POST /permissions/mode`, and the header/statusline displays the current mode. `/attach <file>` (alias `/prilog`) uploads a local file to the current session, `/attachments` lists them, `/detach` removes, and `/lang bs|en` switches UI language.
+Ctrl+P opens the command palette; themes are selectable. `/permissions [mode]` (alias `/perm`) shows or sets the session permission mode (`default|plan|ask|acceptEdits|yolo`) through `POST /permissions/mode`, and the header/statusline displays the current mode. `/attach <file>` (alias `/prilog`) uploads a local file to the current session, `/attachments` lists them, `/detach` removes, and `/lang bs|en` switches UI language. `/worktree [status|diff|test [cmd]|merge [cleanup]|reject]` (alias `/wt`) drives the session git worktree: status summary, diff overlay, bounded test run, merge into repo (refuses dirty repo/conflicts abort cleanly), or reject/remove.
 
 ## VS Code extension (unpublished, v0.3)
 

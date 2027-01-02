@@ -239,7 +239,12 @@ def run_agent_bounded_inner(harness, text, sid, max_steps, model, timeout=None):
     except Exception:
         pass
     _done_ev = _th.Event()
-    _t = _th.Thread(target=_w, daemon=True)
+    try:  # BATCH 184: keep contextvars (e.g. agent temperature) in worker thread
+        import contextvars as _cvb
+        _wctx = _cvb.copy_context()
+        _t = _th.Thread(target=_wctx.run, args=(_w,), daemon=True)
+    except Exception:
+        _t = _th.Thread(target=_w, daemon=True)
     _t.start()
     _stop_deadline = time.time() + float(timeout)
     while (not _done_ev.is_set()) and time.time() < _stop_deadline:

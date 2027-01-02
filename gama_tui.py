@@ -19,6 +19,7 @@ import os
 import queue
 import re
 import select
+import shlex
 import signal
 import socket
 import subprocess
@@ -161,6 +162,7 @@ PALETTE_COMMANDS = (
     ("attach", "Prilog: upload (/attach <path>)", "/attach"),
     ("attachments", "Prilozi (lista)", "/prilozi"),
     ("lang", "Jezik bs|en (/lang)", "/lang"),
+    ("worktree", "Worktree (status/diff/test/merge)", "/worktree"),
 )
 
 SLASH_COMMANDS = {
@@ -215,6 +217,8 @@ SLASH_COMMANDS = {
     "/prilozi": "attachments",
     "/lang": "lang",
     "/jezik": "lang",
+    "/worktree": "worktree",
+    "/wt": "worktree",
 }
 
 SIDS_FILE = "/tmp/gama_tui_sids.json"
@@ -391,6 +395,7 @@ HELP_LINES = (
     "         /plan [on|off] /build /plan_show [id] /plan_build [id] /plan_reject [id]",
     "         /search Q /fork [sid] [at] /export [md|json|html] [path] /rename IME",
     "         /import FILE /term open|input|close",
+    "         /worktree [status|diff|test [cmd]|merge [cleanup]|reject]",
     "Shell:   !cmd (lokalni shell), !! (ponovi zadnju)",
     "Modes:   default plan ask acceptEdits yolo",
     "Teme:    dark light default midnight nord dracula solarized",
@@ -442,6 +447,8 @@ I18N = {
     "palette.attach": {"bs": "Prilog: upload (/attach <path>)", "en": "Attachment: upload (/attach <path>)"},
     "palette.attachments": {"bs": "Prilozi (lista)", "en": "Attachments (list)"},
     "palette.lang": {"bs": "Jezik bs|en (/lang)", "en": "Language bs|en (/lang)"},
+    "palette.worktree": {"bs": "Worktree (status/diff/test/merge)",
+                         "en": "Worktree (status/diff/test/merge)"},
     "attach_usage": {"bs": "[attach] koristi: /attach <path>",
                      "en": "[attach] usage: /attach <path>"},
     "attach_ok": {"bs": "[attach] {filename} ({size} B, {mime})",
@@ -489,6 +496,7 @@ HELP_LINES_EN = (
     "         /search Q /fork [sid] [at] /export [md|json|html] [path] /rename NAME",
     "         /import FILE /term open|input|close",
     "         /attach FILE (/prilog) /detach [name|all] /attachments /lang [bs|en]",
+    "         /worktree [status|diff|test [cmd]|merge [cleanup]|reject]",
     "Shell:   !cmd (local shell), !! (repeat last)",
     "Modes:   default plan ask acceptEdits yolo",
     "Themes:  dark light default midnight nord dracula solarized",
@@ -1468,6 +1476,21 @@ def _http(method, path, body=None, token="", base=DEFAULT_BASE, timeout=60):
         return {"ok": False, "status": e.code, "err": raw[:300]}
     except Exception as e:
         return {"ok": False, "status": 0, "err": str(e)[:300]}
+
+
+def worktree_action(sid, action="status", token="", base=DEFAULT_BASE, **extra):
+    """POST /session/worktree; return normalized {ok, status, data/err}."""
+    body = {"sid": str(sid or ""), "action": str(action or "status")}
+    for k, v in extra.items():
+        if v is not None:
+            body[k] = v
+    r = _http("POST", "/session/worktree", body, token=token, base=base, timeout=60)
+    if not isinstance(r, dict):
+        return {"ok": False, "status": 0, "err": "invalid response"}
+    if r.get("ok") and not isinstance(r.get("data"), dict):
+        r = dict(r)
+        r["data"] = {}
+    return r
 
 
 def _sanitize_attachment_filename(name):
@@ -5591,10 +5614,21 @@ class App:
         return self.status_state()
 
     def diff_view(self):
+        wt_lines = getattr(self, "worktree_diff_lines", None)
+        if wt_lines is not None:
+            return diff_view_lines("\n".join(str(x) for x in wt_lines))
         state = getattr(self, "turn_state", None)
         return diff_view_lines(state if isinstance(state, dict) else {})
 
     def open_diff(self):
+        self.worktree_diff_lines = None
+        self.diff_open = True
+        self.diag_open = False
+        self._dirty = True
+        return True
+
+    def open_worktree_diff(self, lines):
+        self.worktree_diff_lines = list(lines or [])
         self.diff_open = True
         self.diag_open = False
         self._dirty = True
@@ -5602,6 +5636,7 @@ class App:
 
     def close_diff(self):
         self.diff_open = False
+        self.worktree_diff_lines = None
         self._dirty = True
 
     def toggle_diff(self):
@@ -5836,7 +5871,7 @@ class App:
         "approvals", "approve_edit", "deny_edit", "pending_edit", "approve", "deny",
         "plan_show", "plan_build", "plan_reject", "search", "fork", "export",
         "rename", "import", "term", "term_open", "term_input", "term_close",
-        "status", "stop", "undo", "permissions", "attach",
+        "status", "stop", "undo", "permissions", "attach", "worktree",
     ))
 
     def handle_slash(self, text):
@@ -5981,7 +6016,165 @@ class App:
                 self.set_lang(arg)
             else:
                 self.add(tr("lang_current", self._lang(), code=self._lang()))
+        elif name == "worktree":
+            self.handle_worktree(arg)
         return True
+
+    def handle_worktree(self, arg=""):
+        """Handle '/worktree [status|diff|test [cmd]|merge [confirm] [cleanup]|reject|remove]'."""
+        raw = str(arg or "").strip()
+        try:
+            toks = shlex.split(raw) if raw else []
+        except Exception:
+            toks = raw.split()
+        sub = (toks[0].lower() if toks else "status")
+        rest = toks[1:]
+        token = getattr(self, "token", "") or ""
+        base = getattr(self, "base", DEFAULT_BASE)
+        sid = getattr(self, "sid", "") or ""
+
+        def _scr(s, lim=400):
+            try:
+                t = _scrub_secrets(str(s or ""))
+            except Exception:
+                t = str(s or "")
+            return truncate(t, lim)
+
+        def _err_txt(r, pay=None):
+            if isinstance(pay, dict) and pay.get("err"):
+                return _scr(pay.get("err"))
+            e = str((r or {}).get("err") or "")
+            try:
+                j = json.loads(e)
+                if isinstance(j, dict) and j.get("err"):
+                    return _scr(j.get("err"))
+            except Exception:
+                pass
+            if e:
+                return _scr(e)
+            return "HTTP %s" % (r or {}).get("status", "?")
+
+        def _payload(r):
+            if not isinstance(r, dict):
+                return None
+            d = r.get("data")
+            if isinstance(d, dict):
+                return d
+            e = r.get("err")
+            if isinstance(e, str) and e.startswith("{"):
+                try:
+                    j = json.loads(e)
+                    if isinstance(j, dict):
+                        return j
+                except Exception:
+                    pass
+            return None
+
+        if sub in ("", "status"):
+            r = worktree_action(sid, "status", token=token, base=base)
+            pay = _payload(r)
+            if not isinstance(pay, dict) or not r.get("ok"):
+                self.add("[worktree] greska: %s" % _err_txt(r, pay))
+                return r
+            wpath = str(pay.get("worktree") or "")
+            branch = str(pay.get("branch") or "")
+            repo = str(pay.get("repo") or "")
+            self.add("[worktree] %s branch=%s repo=%s"
+                     % (_scr(wpath or "(none)", 240), _scr(branch or "-", 100),
+                        _scr(repo or "-", 240)))
+            gi = pay.get("git")
+            if isinstance(gi, dict):
+                if gi.get("ok"):
+                    cnt = gi.get("counts") if isinstance(gi.get("counts"), dict) else {}
+                    if gi.get("clean"):
+                        self.add(truncate(_scr("[worktree] git: clean (%s)" % (gi.get("branch") or "-")), 240))
+                    else:
+                        self.add(_scr("[worktree] git: changed total=%s staged=%s unstaged=%s untracked=%s"
+                                      % (cnt.get("total", len(gi.get("changes") or [])),
+                                         cnt.get("staged", 0), cnt.get("unstaged", 0),
+                                         cnt.get("untracked", 0)), 240))
+                        for ch in (gi.get("changes") or [])[:12]:
+                            if isinstance(ch, dict):
+                                self.add("  %s %s" % (_scr(ch.get("status") or "  ", 4),
+                                                      _scr(ch.get("path") or "", 200)))
+                else:
+                    self.add("[worktree] git greska: %s" % _scr(gi.get("err") or "git error"))
+            return pay
+        if sub == "diff":
+            r = worktree_action(sid, "diff", token=token, base=base)
+            pay = _payload(r)
+            if not isinstance(pay, dict) or not r.get("ok") or pay.get("ok") is False:
+                self.add("[worktree] greska: %s" % _err_txt(r, pay))
+                return r
+            lines = str(pay.get("diff") or "").splitlines()[:400]
+            self.worktree_diff_lines = lines
+            self.open_worktree_diff(lines)
+            files = pay.get("files") if isinstance(pay.get("files"), list) else []
+            stat = str(pay.get("stat") or "")
+            plus = minus = 0
+            try:
+                mi = re.search(r"(\d+) insertions?", stat)
+                md = re.search(r"(\d+) deletions?", stat)
+                plus = int(mi.group(1)) if mi else 0
+                minus = int(md.group(1)) if md else 0
+            except Exception:
+                pass
+            self.add(_scr("[worktree] diff: %d files, +%d -%d" % (len(files), plus, minus), 240))
+            return pay
+        if sub == "test":
+            _parts = raw.split(None, 1) if raw else []
+            cmd_s = (_parts[1].strip() if len(_parts) > 1 else "")
+            kw = {}
+            if cmd_s:
+                kw["cmd"] = cmd_s
+            r = worktree_action(sid, "test", token=token, base=base, **kw)
+            pay = _payload(r)
+            if not isinstance(pay, dict) or "rc" not in pay:
+                self.add("[worktree] greska: %s" % _err_txt(r, pay))
+                return r
+            to_s = " (timeout)" if pay.get("timeout") else ""
+            self.add(_scr("[worktree] test rc=%s ms=%s%s"
+                          % (pay.get("rc"), pay.get("ms", 0), to_s), 200))
+            out_tail = str(pay.get("stdout_tail") or "").splitlines()
+            err_tail = str(pay.get("stderr_tail") or "").splitlines()
+            for ln in out_tail[-40:]:
+                self.add(_scr(ln, 400))
+            for ln in err_tail[-20:]:
+                self.add(_scr(ln, 400))
+            return pay
+        if sub == "merge":
+            low = [x.lower() for x in rest]
+            cleanup = ("cleanup" in low) or ("--cleanup" in low)
+            r = worktree_action(sid, "merge", token=token, base=base, cleanup=cleanup)
+            pay = _payload(r)
+            if isinstance(pay, dict) and pay.get("ok") and pay.get("merged"):
+                self.add(_scr("[worktree] merged %s" % (pay.get("commit") or "?"), 200))
+                if pay.get("cleaned"):
+                    self.add("[worktree] cleanup: worktree uklonjen")
+                return pay
+            if isinstance(pay, dict) and pay.get("ok") and not pay.get("merged"):
+                self.add(_scr("[worktree] %s" % (pay.get("note") or "nothing to merge"), 200))
+                return pay
+            if isinstance(pay, dict) and pay.get("conflict"):
+                files = pay.get("files") if isinstance(pay.get("files"), list) else []
+                self.add(_scr("[worktree] conflict: %s" % (", ".join(str(f) for f in files[:10])
+                                                           or _err_txt(r, pay)), 300))
+                return pay
+            if isinstance(pay, dict) and pay.get("dirty"):
+                self.add("[worktree] dirty: %s" % _scr(pay.get("err") or "repo has uncommitted changes"))
+                return pay
+            self.add("[worktree] greska: %s" % _err_txt(r, pay))
+            return r
+        if sub in ("reject", "remove"):
+            r = worktree_action(sid, "reject", token=token, base=base)
+            pay = _payload(r)
+            if isinstance(pay, dict) and pay.get("ok"):
+                self.add(_scr("[worktree] rejected %s" % (pay.get("removed") or ""), 240))
+                return pay
+            self.add("[worktree] greska: %s" % _err_txt(r, pay))
+            return r
+        self.add("[worktree] koristi: /worktree [status|diff|test [cmd]|merge [confirm] [cleanup]|reject|remove]")
+        return None
 
     def _attach_command(self, arg=""):
         lg = self._lang()
@@ -6155,6 +6348,8 @@ class App:
             self.handle_slash("/attachments")
         elif cid == "lang":
             self.handle_slash("/lang " + ("en" if self._lang() == "bs" else "bs"))
+        elif cid == "worktree":
+            self.handle_slash("/worktree")
         elif cid == "permissions":
             self.handle_permissions("/permissions")
         elif cid == "permissions_next":
