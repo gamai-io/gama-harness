@@ -1,4 +1,8 @@
 """Extracted from gama_harness (_run_agent_core) into gama_core.agent.run_agent_core; live harness context resolved at call time."""
+try:  # CANCEL_TOKEN_V1
+    from gama_core.agent.cancel_token import token_for as _ct_token_for, reset_sid as _ct_reset_sid
+except Exception:
+    _ct_token_for = _ct_reset_sid = None
 
 
 def _run_agent_core(harness, text, sid=None, max_steps=30, model=None):
@@ -508,6 +512,50 @@ def _run_agent_core(harness, text, sid=None, max_steps=30, model=None):
     web_search = _h_ctx.web_search
     __file__ = _h_ctx.__file__
     _rt0 = time.time()
+    _ct_sid = str(sid or "")
+
+    def _ct_cancelled():
+        try:
+            if _ct_token_for is None:
+                return False
+            return bool(_ct_token_for(_ct_sid).is_cancelled())
+        except Exception:
+            return False
+
+    def _ct_reason():
+        try:
+            if _ct_token_for is None:
+                return ""
+            return str(getattr(_ct_token_for(_ct_sid), "reason", "") or "")
+        except Exception:
+            return ""
+
+    def _ct_stop_payload(_step, _traj):
+        _rsn = _ct_reason()
+        _msg = "Otkazano (cancelled)"
+        if _rsn and _rsn != "stopped":
+            _msg += ": " + _rsn
+        _msg += "."
+        return {"ok": False, "say": _msg, "steps": _step, "trajectory": _traj,
+                "stopped": True, "cancelled": True, "engine": "cancelled",
+                "reason": _rsn or "cancelled"}
+
+    try:
+        if _ct_reset_sid is not None:
+            _ct_stopped0 = False
+            try:
+                _ct_stopped0 = bool(stop_requested(sid) or _stop_flagged(sid))
+            except Exception:
+                _ct_stopped0 = False
+            if not _ct_stopped0:
+                _ct_reset_sid(_ct_sid)
+            elif _ct_token_for is not None:
+                try:
+                    _ct_token_for(_ct_sid).cancel("stopped")
+                except Exception:
+                    pass
+    except Exception:
+        pass
     try:
         _work_notes_reset(sid)  # WORK_NOTES_V1
     except Exception:
@@ -4017,12 +4065,16 @@ def _run_agent_core(harness, text, sid=None, max_steps=30, model=None):
             return {"ok": False, "say": "Deadline prekoracen: izvrsenje zaustavljeno.", "steps": step,
                     "trajectory": traj, "engine": "timeout", "timeout": True,
                     "status": "deadline_stopped"}
-        if stop_requested(sid) or _stop_flagged(sid) or _hook_stop_get(sid) or (_stop_gen_get(sid) != _stop_gen0):
+        _ct_hit1 = _ct_cancelled()
+        _stop_old1 = bool(stop_requested(sid) or _stop_flagged(sid) or _hook_stop_get(sid) or (_stop_gen_get(sid) != _stop_gen0))
+        if _stop_old1 or _ct_hit1:
             _hooked = _hook_stop_get(sid)
             if _hooked:
                 _hook_stop_clear(sid)
             _emit_stop_event(sid)
             _hist_on_stop(sid, text, "Zaustavljeno.")
+            if _ct_hit1 and not _stop_old1:
+                return _ct_stop_payload(step, traj)
             return {"ok": False, "say": ("Prekinuto hookom (stop_loop)." if _hooked else "Zaustavljeno."),
                     "steps": step, "trajectory": traj,
                     "stopped": True, "engine": "stopped", "hook_stop": bool(_hooked)}
@@ -6365,12 +6417,16 @@ def _run_agent_core(harness, text, sid=None, max_steps=30, model=None):
                 return {"ok": False, "say": "Deadline exceeded: stopping before the next tool.",
                         "steps": step + 1, "trajectory": traj, "engine": "timeout", "timeout": True,
                         "status": "deadline_stopped"}
-            if stop_requested(sid) or _stop_flagged(sid) or _hook_stop_get(sid):
+            _ct_hit2 = _ct_cancelled()
+            _stop_old2 = bool(stop_requested(sid) or _stop_flagged(sid) or _hook_stop_get(sid))
+            if _stop_old2 or _ct_hit2:
                 _hooked = _hook_stop_get(sid)
                 if _hooked:
                     _hook_stop_clear(sid)
                 _emit_stop_event(sid)
                 _hist_on_stop(sid, text, "Zaustavljeno.")
+                if _ct_hit2 and not _stop_old2:
+                    return _ct_stop_payload(step + 1, traj)
                 return {"ok": False, "say": ("Prekinuto hookom (stop_loop)." if _hooked else "Zaustavljeno."),
                         "steps": step + 1, "trajectory": traj,
                         "stopped": True, "engine": "stopped", "hook_stop": bool(_hooked)}
@@ -7476,12 +7532,16 @@ def _run_agent_core(harness, text, sid=None, max_steps=30, model=None):
                 return {"ok": False, "say": "Deadline exceeded: stopping after the tool.",
                         "steps": step + 1, "trajectory": traj, "engine": "timeout", "timeout": True,
                         "status": "deadline_stopped"}
-            if stop_requested(sid) or _stop_flagged(sid) or _hook_stop_get(sid):
+            _ct_hit2 = _ct_cancelled()
+            _stop_old2 = bool(stop_requested(sid) or _stop_flagged(sid) or _hook_stop_get(sid))
+            if _stop_old2 or _ct_hit2:
                 _hooked = _hook_stop_get(sid)
                 if _hooked:
                     _hook_stop_clear(sid)
                 _emit_stop_event(sid)
                 _hist_on_stop(sid, text, "Zaustavljeno.")
+                if _ct_hit2 and not _stop_old2:
+                    return _ct_stop_payload(step + 1, traj)
                 return {"ok": False, "say": ("Prekinuto hookom (stop_loop)." if _hooked else "Zaustavljeno."),
                         "steps": step + 1, "trajectory": traj,
                         "stopped": True, "engine": "stopped", "hook_stop": bool(_hooked)}

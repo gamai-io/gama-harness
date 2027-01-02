@@ -110,11 +110,13 @@ def test_bg_depth_superadmin_allows_two():
     assert st.tool_subagent_bg(h, {"task": "x"})["guard"] == "recursion"
 
 
-def test_bg_limit_busy():
+def test_bg_limit_queues_instead_of_busy():
     h = _ns()
     h._BG_SUBS.update({"a": {"status": "running"}, "b": {"status": "running"}, "c": {"status": "done"}})
     r = st.tool_subagent_bg(h, {"task": "x"})
-    assert r["busy"] is True and "SUBAGENT_BG_MAX" in r["err"] and "limit 2" in r["err"]
+    assert r["ok"] is True and r["status"] == "queued"
+    assert r["id"] in h._BG_SUBS and r["queue_position"] == 1
+    assert h._BG_SUBS[r["id"]]["status"] == "queued"
     assert h._calls == []
 
 
@@ -230,26 +232,34 @@ def test_batch_parallel_results_and_shapes():
     assert "_deadline_ts" in kw["a"]
 
 
-def test_batch_limit_truncation_and_env(monkeypatch):
+def test_batch_queue_all_tasks_and_env(monkeypatch):
     h = _ns()
     r = st.tool_subagent_batch(h, {"tasks": [str(i) for i in range(12)]})
-    assert r["count"] == 8 and r["requested"] == 12 and r["truncated"] == 4 and r["max_tasks"] == 8
+    assert r["count"] == 12 and r["requested"] == 12
+    assert r["queued"] == 4 and r["max_parallel"] == 8 and "truncated" not in r
     monkeypatch.setenv("GAMA_SUBAGENT_BATCH_MAX", "3")
     h = _ns()
     r = st.tool_subagent_batch(h, {"tasks": list("abcde")})
-    assert r["count"] == 3 and r["max_tasks"] == 3
+    assert r["count"] == 5 and r["max_parallel"] == 3 and r["queued"] == 2
     monkeypatch.setenv("GAMA_SUBAGENT_BATCH_MAX", "999")
     h = _ns()
-    assert st.tool_subagent_batch(h, {"tasks": [str(i) for i in range(30)]})["count"] == 16
+    r = st.tool_subagent_batch(h, {"tasks": [str(i) for i in range(30)]})
+    assert r["count"] == 30 and r["max_parallel"] == 16 and r["queued"] == 14
     monkeypatch.setenv("GAMA_SUBAGENT_BATCH_MAX", "junk")
     h = _ns()
-    assert st.tool_subagent_batch(h, {"tasks": [str(i) for i in range(30)]})["count"] == 8
+    r = st.tool_subagent_batch(h, {"tasks": [str(i) for i in range(30)]})
+    assert r["count"] == 30 and r["max_parallel"] == 8
+    monkeypatch.setenv("GAMA_SUBAGENT_BATCH_QUEUE_MAX", "10")
+    h = _ns()
+    r = st.tool_subagent_batch(h, {"tasks": [str(i) for i in range(12)]})
+    assert r["count"] == 10 and r["truncated"] == 2 and r["max_tasks"] == 10
 
 
 def test_batch_child_fanout_cap_and_depth():
     h = _ns(_CUR_SID_V=_CV("sub-9"), _SUBAGENT_MAX_DEPTH=3)
     r = st.tool_subagent_batch(h, {"tasks": ["a", "b", "c", "d"]})
-    assert r["count"] == 2 and r["truncated"] == 2 and r["max_tasks"] == 2
+    assert r["count"] == 4 and r["max_parallel"] == 2 and r["queued"] == 2
+    assert "truncated" not in r
 
 
 def test_batch_external_profile_blocks_deeper():

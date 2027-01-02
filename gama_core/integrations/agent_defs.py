@@ -231,6 +231,202 @@ def _derive_description(body):
     return ""
 
 
+
+# ---- Batch 183: optional profile fields (stdlib only, fail-open) ----
+_PERM_CANON = {
+    "default": "default",
+    "plan": "plan",
+    "ask": "ask",
+    "acceptedits": "acceptEdits",
+    "accept-edits": "acceptEdits",
+    "accept_edits": "acceptEdits",
+    "accept edits": "acceptEdits",
+    "yolo": "yolo",
+    "readonly": "plan",
+    "read-only": "plan",
+    "read_only": "plan",
+    "full": "yolo",
+    "all": "yolo",
+    "allow": "yolo",
+}
+_MODE_CANON = {
+    "primary": "primary",
+    "main": "primary",
+    "subagent": "subagent",
+    "sub": "subagent",
+    "child": "subagent",
+    "all": "all",
+    "any": "all",
+}
+_MAX_PERM_DICT_BYTES = 2048
+
+
+def _norm_permission(val):
+    try:
+        if val is None or isinstance(val, (dict, list, tuple, bool)):
+            return None
+        key = str(val).strip().lower()
+        if not key:
+            return None
+        return _PERM_CANON.get(key)
+    except Exception:
+        return None
+
+
+def _norm_mode(val):
+    try:
+        if val is None or isinstance(val, (dict, list, tuple, bool)):
+            return None
+        key = str(val).strip().lower()
+        if not key:
+            return None
+        return _MODE_CANON.get(key)
+    except Exception:
+        return None
+
+
+def _parse_int_steps(val, hi=200):
+    try:
+        if val is None or isinstance(val, bool):
+            return None
+        if isinstance(val, int):
+            n = val
+        elif isinstance(val, float):
+            if not val.is_integer():
+                return None
+            n = int(val)
+        else:
+            s = str(val).strip()
+            if not s:
+                return None
+            try:
+                n = int(s)
+            except Exception:
+                f = float(s)
+                if not f.is_integer():
+                    return None
+                n = int(f)
+        if n < 1 or n > hi:
+            return None
+        return n
+    except Exception:
+        return None
+
+
+def _parse_temp(val):
+    try:
+        if val is None or isinstance(val, bool):
+            return None
+        if isinstance(val, (int, float)):
+            f = float(val)
+        else:
+            s = str(val).strip()
+            if not s:
+                return None
+            f = float(s)
+        if f != f or f in (float("inf"), float("-inf")):
+            return None
+        if f < 0.0 or f > 2.0:
+            return None
+        return f
+    except Exception:
+        return None
+
+
+def _sanitize_perm_dict(val):
+    try:
+        if isinstance(val, str):
+            s = val.strip()
+            if not s.startswith("{"):
+                return None
+            parsed = json.loads(s)
+        else:
+            parsed = val
+        if not isinstance(parsed, dict) or not parsed:
+            return None
+        out = {}
+        for k, v in list(parsed.items())[:64]:
+            ks = str(k).strip()[:100]
+            if not ks:
+                continue
+            if isinstance(v, bool) or v is None:
+                out[ks] = v
+            elif isinstance(v, (list, tuple)):
+                out[ks] = [str(x)[:200] for x in list(v)[:32]]
+            elif isinstance(v, dict):
+                out[ks] = str(v)[:200]
+            else:
+                out[ks] = str(v)[:200]
+        if not out:
+            return None
+        if len(json.dumps(out, ensure_ascii=True, default=str)) > _MAX_PERM_DICT_BYTES:
+            return None
+        return out
+    except Exception:
+        return None
+
+
+def _apply_profile_fields(fm, agent):
+    # permission / permission_mode alias (scalar canonical or sanitized JSON dict)
+    perm_raw = fm.get("permission")
+    perm_stored = False
+    used_alias = False
+    if perm_raw not in (None, ""):
+        s = str(perm_raw).strip() if not isinstance(perm_raw, (dict, list, tuple)) else ""
+        if s.startswith("{") or isinstance(perm_raw, dict):
+            d = _sanitize_perm_dict(perm_raw)
+            if d is not None:
+                agent["permission"] = d
+                perm_stored = True
+        else:
+            canon = _norm_permission(perm_raw)
+            if canon is not None:
+                agent["permission"] = canon
+                perm_stored = True
+    if not perm_stored:
+        for k in ("permission_mode", "permission-mode"):
+            if k not in fm:
+                continue
+            av = fm.get(k)
+            if av in (None, ""):
+                continue
+            s = str(av).strip() if not isinstance(av, (dict, list, tuple)) else ""
+            if s.startswith("{") or isinstance(av, dict):
+                d = _sanitize_perm_dict(av)
+                if d is not None:
+                    agent["permission"] = d
+                    perm_stored = True
+                    used_alias = True
+                    break
+            else:
+                canon = _norm_permission(av)
+                if canon is not None:
+                    agent["permission"] = canon
+                    agent["permission_mode"] = canon
+                    perm_stored = True
+                    used_alias = True
+                    break
+    if not used_alias:
+        pm = fm.get("permission_mode")
+        if pm in (None, ""):
+            pm = fm.get("permission-mode")
+        if pm not in (None, "") and not isinstance(pm, (dict, list, tuple)):
+            canon_pm = _norm_permission(pm)
+            if canon_pm is not None and perm_stored and isinstance(agent.get("permission"), str):
+                agent["permission_mode"] = canon_pm
+
+    steps = _parse_int_steps(fm.get("steps"), 200)
+    if steps is not None:
+        agent["steps"] = steps
+    temp = _parse_temp(fm.get("temperature"))
+    if temp is not None:
+        agent["temperature"] = temp
+    mode = _norm_mode(fm.get("mode"))
+    if mode is not None:
+        agent["mode"] = mode
+    return agent
+
+
 def _build_agent(fm, body, name_hint):
     name_raw = fm.get("name", "")
     name = str(name_raw).strip() if name_raw not in (None, "") else str(name_hint or "").strip()
@@ -272,6 +468,7 @@ def _build_agent(fm, body, name_hint):
         pass
     if model:
         agent["model"] = model
+    _apply_profile_fields(fm, agent)
     return agent
 
 
@@ -435,7 +632,12 @@ def as_agent_types(cwd=None):
             try:
                 _tools = list(agent.get("tools") or READONLY_DEFAULT_TOOLS)
                 if "*" in _tools:
-                    _tools = list(READONLY_DEFAULT_TOOLS)  # AGENT_DEFS_NO_WILDCARD_V1: custom agents cannot wildcard all tools
+                    _star_ok = str(os.environ.get("GAMA_AGENT_STAR_FULL") or "").strip().lower() in (
+                        "1", "true", "on", "yes")
+                    if _star_ok:
+                        _tools = ["*"]  # BATCH 183: explicit opt-in full access for tools: *
+                    else:
+                        _tools = list(READONLY_DEFAULT_TOOLS)  # AGENT_DEFS_NO_WILDCARD_V1: custom agents cannot wildcard all tools
                 item = {
                     "type": agent.get("type"),
                     "tools": _tools,
@@ -448,6 +650,17 @@ def as_agent_types(cwd=None):
                 item["custom"] = True
                 if agent.get("warnings"):
                     item["warnings"] = list(agent.get("warnings"))
+                if "permission" in agent:
+                    _perm = agent.get("permission")
+                    item["permission"] = dict(_perm) if isinstance(_perm, dict) else _perm
+                if "permission_mode" in agent:
+                    item["permission_mode"] = agent.get("permission_mode")
+                if "steps" in agent:
+                    item["steps"] = agent.get("steps")
+                if "temperature" in agent:
+                    item["temperature"] = agent.get("temperature")
+                if "mode" in agent:
+                    item["mode"] = agent.get("mode")
                 out.append(item)
             except Exception:
                 continue

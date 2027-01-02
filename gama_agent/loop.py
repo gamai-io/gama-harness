@@ -660,13 +660,14 @@ def _pg_tool_done(b, name, args, r, tool_calls):
 
 def run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
         code_task=False, write_intent=False, read_task=False, plan_mode=False, hint="",
-        paths_must_exist=None, history=None, cancel_fn=None, model=""):
+        paths_must_exist=None, history=None, cancel_fn=None, model="", cancel_token=None):
     """Generic loop (LOOP_PROGRESS_V1 omotac: postavi phase='done' na svakom izlazu)."""
     b = budget or LoopBudget()
     try:
         res = _run(text, llm_fn, tool_fn, tools=tools, budget=b, emit=emit, code_task=code_task,
                    write_intent=write_intent, read_task=read_task, plan_mode=plan_mode, hint=hint,
-                   paths_must_exist=paths_must_exist, history=history, cancel_fn=cancel_fn, model=model)
+                   paths_must_exist=paths_must_exist, history=history, cancel_fn=cancel_fn, model=model,
+                   cancel_token=cancel_token)
     except BaseException as e:
         _pg(b, phase="error", error=str(e)[:200], done_ts=time.time())
         raise
@@ -680,7 +681,7 @@ def run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
 
 def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
          code_task=False, write_intent=False, read_task=False, plan_mode=False, hint="",
-         paths_must_exist=None, history=None, cancel_fn=None, model=""):
+         paths_must_exist=None, history=None, cancel_fn=None, model="", cancel_token=None):
     """Generic loop. Return TurnResult.
 
     llm_fn(messages, tools) -> {content, tool_calls:[{name,args,id}]}
@@ -818,7 +819,9 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                 _box["e"] = _eb
         _thb = _thr.Thread(target=_run_bt, daemon=True)
         _thb.start()
-        _thb.join(float(_tmo))
+        _wst_b = _cancel_wait_thread(_thb, _tmo, _bname, _bargs)
+        if _wst_b == "cancelled":
+            return {"ok": False, "error": "cancelled", "output": ""}
         if _thb.is_alive():
             try:
                 if callable(cancel_fn):
@@ -947,10 +950,76 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
         return None
 
     _WRITE_TOOLS = ("fs_write", "fs_edit", "apply_patch", "multi_file_edit", "file_put", "write_file")
+
+    def _ct_cancelled():
+        try:
+            if cancel_token is None:
+                return False
+            if hasattr(cancel_token, "is_cancelled"):
+                return bool(cancel_token.is_cancelled())
+            if hasattr(cancel_token, "check"):
+                return bool(cancel_token.check())
+            if callable(cancel_token):
+                return bool(cancel_token())
+        except Exception:
+            return False
+        return False
+
+    def _ct_reason():
+        try:
+            return str(getattr(cancel_token, "reason", "") or "")
+        except Exception:
+            return ""
+
+    def _ct_result():
+        _cr = _ct_reason()
+        _res_ct = _tres(status="stopped", answer="cancelled",
+                        reason=("cancelled: " + _cr) if _cr else "cancelled",
+                        gate="cancelled", steps=steps, tool_calls=tool_calls,
+                        trajectory=traj, checkpoints=_ckpts,
+                        usage={"wall_s": round(time.time() - t0, 2),
+                               "llm_s": round(_llm_s, 2), "tool_s": round(_tool_s, 2),
+                               "tokens": _tokens, "cost_usd": round(_cost, 6),
+                               "compacted": _compacted})
+        try:
+            _res_ct.cancelled = True
+            _res_ct.stopped = True
+            _res_ct.ok = False
+        except Exception:
+            pass
+        return _res_ct
+
+    def _cancel_wait_thread(_th_w, _tmo_w, _nm_w, _aa_w):
+        _dl_w = time.time() + float(_tmo_w)
+        while _th_w.is_alive():
+            if _ct_cancelled():
+                try:
+                    if callable(cancel_fn):
+                        cancel_fn(_nm_w, _aa_w, "cancel")
+                except Exception:
+                    pass
+                try:
+                    _th_w.join(1.0)
+                except Exception:
+                    pass
+                return "cancelled"
+            _rem_w = _dl_w - time.time()
+            if _rem_w <= 0:
+                return "timeout"
+            try:
+                _th_w.join(min(0.05, _rem_w))
+            except Exception:
+                break
+        return "done"
+
     _pg(b, phase="start", started_ts=t0, max_steps=int(b.max_steps), wall_s=float(b.wall_s),
         steps=0, tool_calls=0, last_content="", trajectory_tail=[], jobs=[],
         current_tool="", current_tool_args="")
+    if _ct_cancelled():
+        return _ct_result()
     for step in range(int(b.max_steps)):
+        if _ct_cancelled():
+            return _ct_result()
         if time.time() - t0 > float(b.wall_s):
             _w = str(_last_text or "").strip()
             _st, _gt = "unverified", ("tool_timeout" if _saw_tool_timeout else "")
@@ -1212,6 +1281,8 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                     pass
             return _tres(status="failed", answer="", reason="llm error: %s" % str(e)[:120],
                               steps=steps, tool_calls=tool_calls, trajectory=traj)
+        if _ct_cancelled():
+            return _ct_result()
         # P2_BUDGET_V1: token/cost budget per turn (0 = no limit)
         try:
             _usage_raw = resp.get("usage")
@@ -1512,7 +1583,10 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                             _pctx2 = _cvctx.copy_context()
                             _pth = _thr.Thread(target=_pctx2.run, args=(_run_one,), daemon=True)
                             _pth.start()
-                            _pth.join(float(_par_tmo))
+                            _pst_p = _cancel_wait_thread(_pth, _par_tmo, _nm, _aa)
+                            if _pst_p == "cancelled":
+                                return {"ok": False, "error": "cancelled", "output": "",
+                                        "meta": {"cancelled": True}}
                             if _pth.is_alive():
                                 try:
                                     if callable(cancel_fn):
@@ -1554,11 +1628,15 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                             _par_ex.shutdown(wait=False, cancel_futures=True)
             except Exception:
                 _par_results = {}
+        if _ct_cancelled():
+            return _ct_result()
         _conf_obs_this = []
         _guard_nudges = []
         _step_score = None
         _step_had_test = False
         for _i, c in enumerate(calls):
+            if _ct_cancelled():
+                return _ct_result()
             name = str(c.get("name") or "")
             args = c.get("args") or {}
             if name in _WRITE_TOOLS:
@@ -1629,7 +1707,9 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                             _box["e"] = _ee
                     _th = _thr.Thread(target=_run_tool, daemon=True)
                     _th.start()
-                    _th.join(float(_tmo))
+                    _wst_m = _cancel_wait_thread(_th, _tmo, name, args)
+                    if _wst_m == "cancelled":
+                        return _ct_result()
                     if _th.is_alive():
                         # TOOL_CANCEL_V2: signal tool-specific cancellation immediately.
                         try:
@@ -1877,6 +1957,8 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                         len(_must), ", ".join(os.path.basename(p) for p in _must)))
                 return _tres(status="verified", answer=_say, reason="all requested files exist",
                                   gate="", steps=steps, tool_calls=tool_calls, trajectory=traj)
+    if _ct_cancelled():
+        return _ct_result()
     _st2, _gt2 = "unverified", ("tool_timeout" if _saw_tool_timeout else "")
     try:
         _v1 = verification.verify(text, traj, {"verified": False},
@@ -1896,7 +1978,7 @@ class AgentLoop:
 
     def __init__(self, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                  code_task=False, write_intent=False, read_task=False, plan_mode=False,
-                 paths_must_exist=None, history=None, cancel_fn=None, model=""):
+                 paths_must_exist=None, history=None, cancel_fn=None, model="", cancel_token=None):
         self.model = str(model or "")
         self.llm_fn = llm_fn
         self.tool_fn = tool_fn
@@ -1910,6 +1992,7 @@ class AgentLoop:
         self.paths_must_exist = list(paths_must_exist or [])
         self.history = list(history or [])
         self.cancel_fn = cancel_fn
+        self.cancel_token = cancel_token
 
     def run(self, text, hint=""):
         # HINT_PASS_V1 (2026-12-16, sister Claude H1): without this parameter `hint=_hint` was raising
@@ -1918,4 +2001,4 @@ class AgentLoop:
                    code_task=self.code_task, write_intent=self.write_intent,
                    read_task=self.read_task, plan_mode=self.plan_mode, hint=hint,
                    paths_must_exist=self.paths_must_exist, history=self.history,
-                   cancel_fn=self.cancel_fn, model=self.model)
+                   cancel_fn=self.cancel_fn, model=self.model, cancel_token=self.cancel_token)

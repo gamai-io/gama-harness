@@ -114,10 +114,11 @@ def tool_subagent(harness, task, kind="", agent="", model=None, max_steps=None, 
         return {"ok": False, "guard": "recursion",
                 "err": "SUBAGENT_RECURSION: max depth %d dostignut (GAMA_SUBAGENT_MAX_DEPTH)." % _maxd0}
     try:
-        ms = int(max_steps or _SUBAGENT_MAX_STEPS)
+        _ms_initial = int(max_steps or _SUBAGENT_MAX_STEPS)
     except Exception:
-        ms = _SUBAGENT_MAX_STEPS
-    ms = max(1, min(_SUBAGENT_MAX_STEPS, ms))
+        _ms_initial = _SUBAGENT_MAX_STEPS
+    _ms_initial = max(1, min(_SUBAGENT_MAX_STEPS, _ms_initial))
+    ms = _ms_initial
     h = hashlib.sha256((task + "|" + str(time.time_ns())).encode("utf-8")).hexdigest()[:12]
     sub_sid = "sub-" + h
     sub_rid = "subreq-" + h
@@ -149,6 +150,29 @@ def tool_subagent(harness, task, kind="", agent="", model=None, max_steps=None, 
                     break
     except Exception:
         _at_def = None
+    # BATCH 183: agent frontmatter profile (mode/permission/steps/temperature/tools:*)
+    _at_prof = None
+    try:
+        from gama_core.agent.agent_profile import resolve_agent_profile as _resolve_agent_profile
+        _at_prof = _resolve_agent_profile(
+            _at_def,
+            caller_max_steps=(max_steps if max_steps not in (None, 0) else None),
+            fallback_steps=_SUBAGENT_MAX_STEPS,
+            max_steps=_SUBAGENT_MAX_STEPS,
+            external_profile=_ext_sa,
+            from_sub=bool(str(cur_sid or "").startswith("sub-")),
+            tools_allow=tools_allow, tools_deny=tools_deny, sandbox=sandbox)
+    except Exception:
+        _at_prof = None
+    if isinstance(_at_prof, dict):
+        if not _at_prof.get("allowed_as_subagent", True):
+            return {"ok": False, "guard": "agent_mode",
+                    "err": "agent '%s' is primary-only (mode=primary) and cannot be run as subagent" % str(
+                        _at_prof.get("name") or agent or kind or "")[:60]}
+        try:
+            ms = max(1, min(_SUBAGENT_MAX_STEPS, int(_at_prof.get("steps") or ms)))
+        except Exception:
+            pass
     _spec, _unk, _sb = _subagent_spec(tools_allow, tools_deny, sandbox)
     _restricted_req = bool((tools_allow is not None) or (tools_deny is not None)
                            or (str(sandbox or "auto").strip().lower() == "restricted"))
@@ -164,7 +188,17 @@ def tool_subagent(harness, task, kind="", agent="", model=None, max_steps=None, 
     except Exception:
         _pspec0 = _MISSING
     _from_sub = str(cur_sid or "").startswith("sub-")
-    _eff_full = bool(_parent_full and not _restricted_req and _pspec0 in (_MISSING, None) and not _from_sub)
+    _prof_star = bool(isinstance(_at_prof, dict) and _at_prof.get("full_access_explicit"))
+    # SECURITY: explicit tools:* never elevates an unprivileged caller; it only
+    # preserves full access for an already-full parent with no restrictions.
+    _eff_full = bool(_parent_full and not _restricted_req
+                     and _pspec0 in (_MISSING, None) and not _from_sub)
+    if _prof_star and _eff_full:
+        try:
+            log("SUBAGENT_AGENT_STAR_FULL_V1: agent=%s sub=%s explicit tools:* full access" % (
+                str(agent or kind or "")[:40], sub_sid))
+        except Exception:
+            pass
     if _parent_full and _restricted_req:
         try:
             log("SUBAGENT_RESTRICT_RESPECT_V1: parent=%s sub=%s explicit restrictions kept (sandbox=%s)" % (
@@ -269,7 +303,10 @@ def tool_subagent(harness, task, kind="", agent="", model=None, max_steps=None, 
     _act_rec = {"sub_sid": sub_sid, "id": _bg_id or sub_sid, "bg_id": _bg_id,
                 "parent_sid": cur_sid, "task": task[:300], "description": _desc0,
                 "role": _sub_role, "status": "running", "ts": time.time(), "ok": None,
-                "model": _sub_model, "sub": True, "full_access": bool(_parent_full)}
+                "model": _sub_model, "sub": True, "full_access": bool(_eff_full),
+                "agent_mode": (_at_prof.get("mode") if isinstance(_at_prof, dict) else None),
+                "agent_permission": (_at_prof.get("permission") if isinstance(_at_prof, dict) else None),
+                "temperature": (_at_prof.get("temperature") if isinstance(_at_prof, dict) else None)}
     _subagent_active_set(sub_sid, _act_rec)
     _subagent_link_bg(_bg_id, sub_sid, description=_desc0, status="running", model=_sub_model)
     # SUBAGENT_SESSION_V1: make the child a first-class session (tab, live snapshot, stream, tool trace)
@@ -286,6 +323,25 @@ def tool_subagent(harness, task, kind="", agent="", model=None, max_steps=None, 
             _live_track_model(sub_sid, _sub_model)
         _CHAT_HIST_CTX.set((sub_sid, task[:8000]))
         _hist_user_begin(sub_sid, task[:8000])
+        try:  # BATCH 183: durable child session metadata (parent_sid survives reload)
+            _sm = getattr(_h, "SESS_META", None)
+            if isinstance(_sm, dict):
+                _prev_m = dict(_sm.get(sub_sid) or {})
+                _prev_m.update({"parent_sid": cur_sid, "role": _sub_role,
+                                "description": _desc0, "model": _sub_model,
+                                "agent_mode": (_at_prof.get("mode") if isinstance(_at_prof, dict) else None),
+                                "created": time.time()})
+                _sm[sub_sid] = _prev_m
+                _sms = getattr(_h, "_sess_meta_save", None)
+                if callable(_sms):
+                    _sms()
+        except Exception:
+            pass
+        try:  # BATCH 183: fresh cooperative cancel token for child loop
+            from gama_core.agent.cancel_token import reset_sid as _ct_reset
+            _ct_reset(sub_sid)
+        except Exception:
+            pass
         _sess_persist()
     except Exception:
         pass
@@ -318,7 +374,10 @@ def tool_subagent(harness, task, kind="", agent="", model=None, max_steps=None, 
     try:
         import gama_permission_modes as _PMsub
         if cur_sid:
-            _PMsub.set_mode(sub_sid, _PMsub.current_mode(cur_sid))
+            _pm_child = _PMsub.current_mode(cur_sid)
+            if isinstance(_at_prof, dict) and _at_prof.get("permission_mode"):
+                _pm_child = _at_prof.get("permission_mode")
+            _PMsub.set_mode(sub_sid, _pm_child)
         try:
             import gama_permission_profiles as _PPsub
             _child_prof_sub = _PMsub.child_profile_for_sid(cur_sid, kind="subagent")
@@ -381,6 +440,11 @@ def tool_subagent(harness, task, kind="", agent="", model=None, max_steps=None, 
         try:
             if _PMsub is not None:
                 _PMsub.clear_mode(sub_sid)
+        except Exception:
+            pass
+        try:
+            from gama_core.agent.cancel_token import clear_sid as _ct_clear
+            _ct_clear(sub_sid)
         except Exception:
             pass
         try:
@@ -482,6 +546,9 @@ def tool_subagent(harness, task, kind="", agent="", model=None, max_steps=None, 
             "steps": int((r or {}).get("steps") or 0), "engine": (r or {}).get("engine") or "",
             "sub_sid": sub_sid, "kind": str(kind or ""), "agent": str(agent or ""),
             "model": str(model or ""), "usage": usage,
+            "agent_mode": (_at_prof.get("mode") if isinstance(_at_prof, dict) else None),
+            "agent_permission": (_at_prof.get("permission") if isinstance(_at_prof, dict) else None),
+            "temperature": (_at_prof.get("temperature") if isinstance(_at_prof, dict) else None),
             "sandbox": _sb, "tools_restricted": bool(_spec is not None), "full_access": bool(_eff_full),
             "tools_allow_n": (len(_spec.split(",")) if _spec else 0),
             "tools_deny": sorted(_tool_canon(x) for x in (tools_deny or []) if str(x).strip())
@@ -524,6 +591,9 @@ def tool_subagent(harness, task, kind="", agent="", model=None, max_steps=None, 
         _subagent_hist_add({"sub_sid": sub_sid, "id": _bg_id or sub_sid, "bg_id": _bg_id,
                             "parent_sid": cur_sid, "role": _sub_role, "model": _sub_model,
                             "description": _desc0, "task": task[:300],
+                            "agent_mode": _res.get("agent_mode"),
+                            "agent_permission": _res.get("agent_permission"),
+                            "temperature": _res.get("temperature"),
                             "status": _st_ev, "ok": bool(_res.get("ok")),
                             "say": str(_res.get("say") or "")[:4000],
                             "summary": str(_res.get("summary") or "")[:4000],

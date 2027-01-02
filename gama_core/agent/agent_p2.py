@@ -1,5 +1,12 @@
 """Extracted _run_agent_p2 (GAMA_AGENT_LOOP_V1); live harness context resolved at call time."""
 from gama_core.llm.context_overflow import is_overflow, recover
+try:  # CANCEL_TOKEN_V1
+    from gama_core.agent.cancel_token import (
+        reset_sid as _ct_reset_sid, token_for as _ct_token_for,
+        cancel_sid as _ct_cancel_sid, clear_sid as _ct_clear_sid,
+    )
+except Exception:
+    _ct_reset_sid = _ct_token_for = _ct_cancel_sid = _ct_clear_sid = None
 
 
 def run_agent_p2(harness, text, sid, max_steps=12, model=None, mode="write"):
@@ -579,6 +586,29 @@ def run_agent_p2(harness, text, sid, max_steps=12, model=None, mode="write"):
                     _cancel_sid_io(str(sid or ""))
                 except Exception:
                     pass
+                try:
+                    if _ct_cancel_sid is not None:
+                        _ct_cancel_sid(str(sid or ""), "hard_timeout")
+                except Exception:
+                    pass
+        _ctok = None
+        try:
+            _cts = str(sid or "")
+            try:
+                _ct_stopped_now = bool(_stop_flagged(sid))
+            except Exception:
+                _ct_stopped_now = False
+            if not _ct_stopped_now:
+                _ctok = _ct_reset_sid(_cts) if _ct_reset_sid is not None else None
+            else:
+                _ctok = _ct_token_for(_cts) if _ct_token_for is not None else None
+                if _ctok is not None:
+                    try:
+                        _ctok.cancel("stopped")
+                    except Exception:
+                        pass
+        except Exception:
+            _ctok = None
         _loop = _A2.AgentLoop(_llm, _tool, tools=_schemas,
                               budget=LoopBudget(max_steps=_ms2, wall_s=_wall, repair=1,
                                                 tool_timeout_s=_tool_tmo_h, max_ctx_chars=_ctx_h,
@@ -589,7 +619,8 @@ def run_agent_p2(harness, text, sid, max_steps=12, model=None, mode="write"):
                               code_task=(mode == "write"), write_intent=(mode == "write"),
                               read_task=(mode in ("read", "plan")), plan_mode=(mode == "plan"),
                               paths_must_exist=_must2, emit=_emit_p2, history=_p2_hist,
-                              cancel_fn=_p2_cancel_tool, model=str(model or _model_canonical() or ""))
+                              cancel_fn=_p2_cancel_tool, model=str(model or _model_canonical() or ""),
+                              cancel_token=_ctok)
         try:
             _AGENT_PROGRESS[str(sid or "")] = _prog2
         except Exception:
@@ -600,6 +631,11 @@ def run_agent_p2(harness, text, sid, max_steps=12, model=None, mode="write"):
             try:
                 if _AGENT_PROGRESS.get(str(sid or "")) is _prog2:
                     _AGENT_PROGRESS.pop(str(sid or ""), None)
+            except Exception:
+                pass
+            try:
+                if _ct_clear_sid is not None:
+                    _ct_clear_sid(str(sid or ""))
             except Exception:
                 pass
         _t = _res.as_dict() if hasattr(_res, "as_dict") else dict(_res)
@@ -630,7 +666,15 @@ def run_agent_p2(harness, text, sid, max_steps=12, model=None, mode="write"):
         _p2_verified = _t.get("status") == "verified"
         _p2_edited = any(isinstance(x, dict) and str(x.get("tool")) in ("fs_write", "fs_edit", "apply_patch", "multi_file_edit") and x.get("ok")
                          for x in (_t.get("trajectory") or []))
-        _p2_ok = (_t.get("status") != "failed") and ((not _external_profile()) or _p2_verified or (mode != "write") or (not _p2_edited))
+        _cancel_hit = False
+        try:
+            if _ctok is not None and _ctok.is_cancelled():
+                _cancel_hit = True
+            if str(_t.get("gate") or "") == "cancelled" or "cancelled" in str(_t.get("reason") or "").lower():
+                _cancel_hit = True
+        except Exception:
+            _cancel_hit = False
+        _p2_ok = (not _cancel_hit) and (_t.get("status") != "failed") and ((not _external_profile()) or _p2_verified or (mode != "write") or (not _p2_edited))
         _out2 = {"ok": _p2_ok, "say": _say[:4000],
                  "verified": _p2_verified,
                  "status": _t.get("status"),
@@ -644,6 +688,10 @@ def run_agent_p2(harness, text, sid, max_steps=12, model=None, mode="write"):
                  "proof": {"verified": _p2_verified,
                            "edited": [x.get("args", {}).get("path") for x in (_t.get("trajectory") or [])
                                       if str(x.get("tool")) in ("fs_write", "fs_edit")][:8]}}
+        if _cancel_hit:
+            _out2["cancelled"] = True
+            _out2["stopped"] = True
+            _out2["ok"] = False
         if _external_profile() and mode == "write" and _p2_edited and _t.get("status") != "failed":
             try:
                 _ftv_p2 = _final_test_verify(sid, _t.get("trajectory") or [], str(text or ""))

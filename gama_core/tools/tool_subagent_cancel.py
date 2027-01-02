@@ -42,13 +42,13 @@ def tool_subagent_cancel(harness, args):
         if _all:
             targets = [x for x in _act if x.get("status") == "running" and _own(x)]
             for k, v in _bgs.items():
-                if v.get("status") == "running" and _own(v) and not any(t.get("bg_id") == k for t in targets):
+                if v.get("status") in ("running", "queued") and _own(v) and not any(t.get("bg_id") == k for t in targets):
                     targets.append({"sub_sid": v.get("sub_sid") or "", "bg_id": k, "id": k})
         elif _id:
             for x in _act:
                 if x.get("status") == "running" and _own(x) and _id in (x.get("sub_sid"), x.get("id"), x.get("bg_id")):
                     targets.append(x)
-            if not targets and _id in _bgs and _bgs[_id].get("status") == "running" and _own(_bgs[_id]):
+            if not targets and _id in _bgs and _bgs[_id].get("status") in ("running", "queued") and _own(_bgs[_id]):
                 targets.append({"sub_sid": _bgs[_id].get("sub_sid") or "", "bg_id": _id, "id": _id})
         else:
             targets = [x for x in _act if x.get("status") == "running" and _own(x)]
@@ -67,6 +67,11 @@ def tool_subagent_cancel(harness, args):
                     pass
                 try:
                     _cancel_sid_io(_sid)
+                except Exception:
+                    pass
+                try:
+                    from gama_core.agent.cancel_token import cancel_sid as _ct_cancel_sid
+                    _ct_cancel_sid(_sid, "cancelled")
                 except Exception:
                     pass
             if _bgid:

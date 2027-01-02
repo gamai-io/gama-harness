@@ -1,8 +1,27 @@
 """Extracted from gama_harness (gama_subagent_tools); live harness context resolved at call time."""
+import threading as _cthreading
+
+_BG_QUEUE = {}
+_BG_QUEUE_LOCK = _cthreading.RLock()
+_BG_QSEQ = [0]
+
+
+def _next_queue_seq():
+    with _BG_QUEUE_LOCK:
+        _BG_QSEQ[0] += 1
+        return _BG_QSEQ[0]
+
+
+def _cancel_token_sid(sid, reason="cancelled"):
+    try:
+        from gama_core.agent.cancel_token import cancel_sid as _cs
+        _cs(sid, reason)
+    except Exception:
+        pass
 
 
 def tool_subagent_bg(harness, args):
-    """SUBAGENT_BG_V1: start sub-agent in background, return id immediately."""
+    """SUBAGENT_BG_V1: start sub-agent in background, return id immediately (queue when over limit)."""
     h = harness
     _BG_SUBS = h._BG_SUBS
     _BG_SUBS_LOCK = h._BG_SUBS_LOCK
@@ -58,14 +77,6 @@ def tool_subagent_bg(harness, args):
                 return {"ok": False, "guard": "recursion", "err": "subagent_bg max depth %d dostignut" % _md_bg0}
         except Exception:
             pass
-        try:
-            with _BG_SUBS_LOCK:
-                _run_n = sum(1 for v in _BG_SUBS.values() if str(v.get("status")) == "running")
-            if _run_n >= _SUBAGENT_BG_MAX:
-                return {"ok": False, "busy": True,
-                        "err": "SUBAGENT_BG_MAX: already %d background subagents running (limit %d)" % (_run_n, _SUBAGENT_BG_MAX)}
-        except Exception:
-            pass
         _ms = max(1, min(_SUBAGENT_MAX_STEPS, int(_a.get("max_steps") or _SUBAGENT_MAX_STEPS)))
         try:
             _pdepth_bg = int(getattr(_SUB_DEPTH, "d", 0) or 0)
@@ -105,108 +116,236 @@ def tool_subagent_bg(harness, args):
             _bg_child_prof = _PMbg2.child_profile_for_sid(_bg_sid, parent_profile=_bg_active_prof, kind="subagent")
         except Exception:
             _bg_child_prof = _bg_active_prof
+        _payload = {
+            "id": _id, "task": _t, "desc": _desc_bg, "max_steps": _ms,
+            "tools_allow": _bg_ta, "tools_deny": _bg_td, "sandbox": _bg_sb, "isolation": _bg_iso,
+            "kind": str(_a.get("kind") or ""), "agent": str(_a.get("agent") or ""),
+            "model_arg": _a.get("model"), "auto_merge": bool(_a.get("auto_merge")),
+            "keep": bool(_a.get("keep")), "repo": _a.get("repo"),
+            "parent_sid": _bg_sid, "parent_tok": _bg_tok, "prof": _bg_prof,
+            "user": _bg_user, "model_override": _bg_model, "plan_mode": _bg_planmode,
+            "pspec_live": _bg_pspec_live, "has_pspec_live": bool(_bg_pspec_live is not _MISSING),
+            "parent_spec": _pspec_bg, "parent_depth": _pdepth_bg,
+            "child_prof": _bg_child_prof, "persistent": bool(_a.get("persistent")),
+        }
+        _is_queued = False
+        _qpos = 0
         with _BG_SUBS_LOCK:
-            _BG_SUBS[_id] = {"id": _id, "task": _t[:300], "description": _desc_bg, "status": "running", "ts": time.time(),
-                             "parent_sid": _bg_sid, "ok": None, "say": "", "steps": None,
-                             "persistent": bool(_a.get("persistent"))}
-        _bg_subs_save()
-        def _run_inner():
-            _t0 = time.time()
-            try:  # SUBAGENT_BG_CTX_V1
-                _CUR_SID_V.set(_bg_sid)
-                _CUR_TOKEN_V.set(_bg_tok)
-                _set_cur_sid(_bg_sid)
-                _set_profile(_bg_prof or _profile() or "external")
-                _CUR_USER_V.set(_bg_user)
-                if _bg_model:
-                    _model_override_set(_bg_model)
-                if _bg_planmode:
-                    _plan_mode_set(_bg_planmode)
+            _run_n = sum(1 for v in _BG_SUBS.values()
+                         if isinstance(v, dict) and str(v.get("status")) == "running")
+            if _run_n >= _SUBAGENT_BG_MAX:
+                _is_queued = True
+                _qseq = _next_queue_seq()
+                _now_q = time.time()
+                _BG_SUBS[_id] = {"id": _id, "task": _t[:300], "description": _desc_bg,
+                                 "status": "queued", "ts": _now_q, "parent_sid": _bg_sid,
+                                 "ok": None, "say": "", "steps": None,
+                                 "persistent": bool(_a.get("persistent")),
+                                 "queue_seq": _qseq, "queued_ts": _now_q}
+                with _BG_QUEUE_LOCK:
+                    _BG_QUEUE[_id] = _payload
                 try:
-                    if _bg_pspec_live is not _MISSING:
-                        _TOOLSPEC_TLS.raw = _bg_pspec_live
+                    _qpos = sum(1 for v in _BG_SUBS.values()
+                                if isinstance(v, dict) and str(v.get("status")) == "queued"
+                                and float(v.get("queue_seq") or 0) <= float(_qseq))
                 except Exception:
-                    pass
-            except Exception:
-                pass
-            try:
-                log("SUBAGENT_BG: start %s" % _id)
-            except Exception:
-                pass
-            with _BG_SUBS_LOCK:
-                _pre_cancelled = bool((_BG_SUBS.get(_id) or {}).get("status") == "cancelled")
-            if _pre_cancelled:
-                _r = {"ok": False, "cancelled": True, "err": "cancelled"}
+                    _qpos = 1
             else:
+                _BG_SUBS[_id] = {"id": _id, "task": _t[:300], "description": _desc_bg,
+                                 "status": "running", "ts": time.time(),
+                                 "parent_sid": _bg_sid, "ok": None, "say": "", "steps": None,
+                                 "persistent": bool(_a.get("persistent"))}
+        _bg_subs_save()
+
+        def _launch(_pl):
+            _jid = _pl.get("id")
+
+            def _run_inner():
+                _t0 = time.time()
                 try:
-                    _r = tool_subagent(_t, max_steps=_ms, tools_allow=_bg_ta, tools_deny=_bg_td,
-                                       sandbox=_bg_sb, isolation=_bg_iso,
-                                       kind=str(_a.get("kind") or ""), agent=str(_a.get("agent") or ""),
-                                       model=_a.get("model"), auto_merge=bool(_a.get("auto_merge")),
-                                       keep=bool(_a.get("keep")), repo=_a.get("repo"),
-                                       _parent_spec=_pspec_bg, _parent_depth=_pdepth_bg,
-                                       description=_desc_bg, _bg_id=_id)
-                except Exception as _e:
-                    _r = {"ok": False, "err": str(_e)[:200]}
-            if not isinstance(_r, dict):
-                _r = {"ok": False, "err": str(_r)[:200]}
-            try:
-                log("SUBAGENT_BG: done %s ok=%s" % (_id, bool(_r.get("ok"))))
-            except Exception:
-                pass
-            with _BG_SUBS_LOCK:
-                if _id in _BG_SUBS:
-                    if _BG_SUBS[_id].get("status") == "cancelled" or _r.get("cancelled"):
-                        _BG_SUBS[_id].update({"status": "cancelled", "ok": False, "cancelled": True,
-                                              "say": str(_r.get("say") or "")[:4000],
-                                              "steps": _r.get("steps"), "ms": int((time.time() - _t0) * 1000),
-                                              "err": "cancelled"})
+                    try:  # SUBAGENT_BG_CTX_V1
+                        _CUR_SID_V.set(_pl.get("parent_sid") or "")
+                        _CUR_TOKEN_V.set(_pl.get("parent_tok") or "")
+                        _set_cur_sid(_pl.get("parent_sid") or "")
+                        _set_profile(_pl.get("prof") or _profile() or "external")
+                        _CUR_USER_V.set(_pl.get("user") or "")
+                        if _pl.get("model_override"):
+                            _model_override_set(_pl.get("model_override"))
+                        if _pl.get("plan_mode"):
+                            _plan_mode_set(_pl.get("plan_mode"))
+                        try:
+                            if _pl.get("has_pspec_live"):
+                                _TOOLSPEC_TLS.raw = _pl.get("pspec_live")
+                        except Exception:
+                            pass
+                    except Exception:
+                        pass
+                    try:
+                        log("SUBAGENT_BG: start %s" % _jid)
+                    except Exception:
+                        pass
+                    with _BG_SUBS_LOCK:
+                        _pre_cancelled = bool((_BG_SUBS.get(_jid) or {}).get("status") == "cancelled")
+                    if _pre_cancelled:
+                        _r = {"ok": False, "cancelled": True, "err": "cancelled"}
                     else:
-                        _BG_SUBS[_id].update({"status": "done", "ok": bool(_r.get("ok")),
-                                              "say": str(_r.get("say") or "")[:4000],
-                                              "steps": _r.get("steps"), "ms": int((time.time() - _t0) * 1000),
-                                              "err": str(_r.get("err") or "")[:300],
-                                              "usage": _r.get("usage"), "model": _r.get("model"),
-                                              "learnings": _r.get("learnings"),
-                                              "tools_restricted": _r.get("tools_restricted"),
-                                              "sub_sid": _r.get("sub_sid"), "engine": _r.get("engine")})
-            try:
-                _bg_subs_save()
-            except Exception:
-                pass
-            try:
-                with _BG_SUBS_LOCK:
-                    _bg_rec = dict(_BG_SUBS.get(_id) or {})
-                _bg_subs_notify(_bg_rec.get("parent_sid") or _r.get("parent_sid"), _id, _bg_rec or _r)
-            except Exception:
-                pass
-            try:
-                emit_event({"type": "subagent_done", "sid": str(_r.get("parent_sid") or ""),
-                            "id": _id, "sub_sid": _r.get("sub_sid") or "",
-                            "ok": bool(_r.get("ok")), "say": str(_r.get("say") or "")[:500]})
-            except Exception:
-                pass
-            try:  # WEBPUSH_SUBAGENT_DONE_V1
-                _push_notify_async("GAMACODE — subagent finished", str((_r or {}).get("say") or "")[:140],
-                                   tag="sub-" + str(_id), url="/ui?sid=" + str((_r or {}).get("parent_sid") or ""))
-            except Exception:
-                pass
-        def _run():
-            _tok_bg = None
-            try:
-                if _PPbg0 is not None and isinstance(_bg_child_prof, dict):
-                    _tok_bg = _PPbg0.set_active_profile(_bg_child_prof)
-            except Exception:
+                        try:
+                            _r = tool_subagent(_pl.get("task") or "", max_steps=_pl.get("max_steps"),
+                                               tools_allow=_pl.get("tools_allow"), tools_deny=_pl.get("tools_deny"),
+                                               sandbox=_pl.get("sandbox") or "auto",
+                                               isolation=_pl.get("isolation") or "none",
+                                               kind=_pl.get("kind") or "", agent=_pl.get("agent") or "",
+                                               model=_pl.get("model_arg"),
+                                               auto_merge=bool(_pl.get("auto_merge")),
+                                               keep=bool(_pl.get("keep")), repo=_pl.get("repo"),
+                                               _parent_spec=_pl.get("parent_spec"),
+                                               _parent_depth=_pl.get("parent_depth") or 0,
+                                               description=_pl.get("desc") or "", _bg_id=_jid)
+                        except Exception as _e:
+                            _r = {"ok": False, "err": str(_e)[:200]}
+                    if not isinstance(_r, dict):
+                        _r = {"ok": False, "err": str(_r)[:200]}
+                    try:
+                        log("SUBAGENT_BG: done %s ok=%s" % (_jid, bool(_r.get("ok"))))
+                    except Exception:
+                        pass
+                    with _BG_SUBS_LOCK:
+                        if _jid in _BG_SUBS:
+                            if _BG_SUBS[_jid].get("status") == "cancelled" or _r.get("cancelled"):
+                                _BG_SUBS[_jid].update({"status": "cancelled", "ok": False, "cancelled": True,
+                                                       "say": str(_r.get("say") or "")[:4000],
+                                                       "steps": _r.get("steps"), "ms": int((time.time() - _t0) * 1000),
+                                                       "err": "cancelled"})
+                            else:
+                                _BG_SUBS[_jid].update({"status": "done", "ok": bool(_r.get("ok")),
+                                                       "say": str(_r.get("say") or "")[:4000],
+                                                       "steps": _r.get("steps"), "ms": int((time.time() - _t0) * 1000),
+                                                       "err": str(_r.get("err") or "")[:300],
+                                                       "usage": _r.get("usage"), "model": _r.get("model"),
+                                                       "learnings": _r.get("learnings"),
+                                                       "tools_restricted": _r.get("tools_restricted"),
+                                                       "sub_sid": _r.get("sub_sid"), "engine": _r.get("engine")})
+                    try:
+                        _bg_subs_save()
+                    except Exception:
+                        pass
+                    try:
+                        with _BG_SUBS_LOCK:
+                            _bg_rec = dict(_BG_SUBS.get(_jid) or {})
+                        _bg_subs_notify(_bg_rec.get("parent_sid") or _r.get("parent_sid"), _jid, _bg_rec or _r)
+                    except Exception:
+                        pass
+                    try:
+                        emit_event({"type": "subagent_done", "sid": str(_r.get("parent_sid") or ""),
+                                    "id": _jid, "sub_sid": _r.get("sub_sid") or "",
+                                    "ok": bool(_r.get("ok")), "say": str(_r.get("say") or "")[:500]})
+                    except Exception:
+                        pass
+                    try:  # WEBPUSH_SUBAGENT_DONE_V1
+                        _push_notify_async("GAMACODE — subagent finished", str((_r or {}).get("say") or "")[:140],
+                                           tag="sub-" + str(_jid),
+                                           url="/ui?sid=" + str((_r or {}).get("parent_sid") or ""))
+                    except Exception:
+                        pass
+                finally:
+                    try:
+                        _drain()
+                    except Exception:
+                        pass
+
+            def _run():
                 _tok_bg = None
-            try:
-                return _run_inner()
-            finally:
                 try:
-                    if _PPbg0 is not None and _tok_bg is not None:
-                        _PPbg0.reset_active_profile(_tok_bg)
+                    import gama_permission_profiles as _PPm
+                    if isinstance(_pl.get("child_prof"), dict):
+                        _tok_bg = _PPm.set_active_profile(_pl.get("child_prof"))
                 except Exception:
-                    pass
-        _threading.Thread(target=_run, daemon=True, name="subagent-bg").start()
+                    _tok_bg = None
+                try:
+                    return _run_inner()
+                finally:
+                    try:
+                        if _tok_bg is not None:
+                            import gama_permission_profiles as _PPm2
+                            _PPm2.reset_active_profile(_tok_bg)
+                    except Exception:
+                        pass
+
+            _threading.Thread(target=_run, daemon=True, name="subagent-bg").start()
+            return True
+
+        def _drain():
+            try:
+                while True:
+                    _payload_q = None
+                    with _BG_SUBS_LOCK:
+                        with _BG_QUEUE_LOCK:
+                            for _qk in list(_BG_QUEUE.keys()):
+                                _qv = _BG_SUBS.get(_qk)
+                                if not isinstance(_qv, dict) or str(_qv.get("status")) in ("cancelled", "done", "failed"):
+                                    _BG_QUEUE.pop(_qk, None)
+                        _rn = sum(1 for _v in _BG_SUBS.values()
+                                  if isinstance(_v, dict) and str(_v.get("status")) == "running")
+                        if _rn >= _SUBAGENT_BG_MAX:
+                            break
+                        _cands = []
+                        with _BG_QUEUE_LOCK:
+                            for _qk, _qv in list(_BG_SUBS.items()):
+                                if not isinstance(_qv, dict) or str(_qv.get("status")) != "queued":
+                                    continue
+                                if _qk not in _BG_QUEUE:
+                                    continue
+                                try:
+                                    _sq = float(_qv.get("queue_seq") or 0)
+                                except Exception:
+                                    _sq = 0.0
+                                try:
+                                    _ts = float(_qv.get("ts") or 0)
+                                except Exception:
+                                    _ts = 0.0
+                                _cands.append((_sq, _ts, _qk))
+                            if not _cands:
+                                break
+                            _cands.sort()
+                            _pick = _cands[0][2]
+                            _payload_q = _BG_QUEUE.pop(_pick, None)
+                        if not isinstance(_payload_q, dict):
+                            break
+                        _rec = _BG_SUBS.get(_pick)
+                        if not isinstance(_rec, dict) or str(_rec.get("status")) != "queued":
+                            continue
+                        _rec.update({"status": "running", "started_ts": time.time()})
+                    try:
+                        _launch(_payload_q)
+                    except Exception as _le:
+                        try:
+                            log("SUBAGENT_BG: drain launch fail %s" % str(_le)[:120])
+                        except Exception:
+                            pass
+                        _lid = str(_payload_q.get("id") or "")
+                        try:
+                            with _BG_SUBS_LOCK:
+                                if _lid in _BG_SUBS and _BG_SUBS[_lid].get("status") == "running":
+                                    _BG_SUBS[_lid].update({"status": "done", "ok": False, "err": "launch failed"})
+                        except Exception:
+                            pass
+                        try:
+                            _bg_subs_save()
+                        except Exception:
+                            pass
+                        continue
+                    try:
+                        _bg_subs_save()
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+
+        if _is_queued:
+            return {"ok": True, "id": _id, "status": "queued",
+                    "queue_position": int(_qpos or 1),
+                    "hint": "Queued (position %d); provjeri sa subagent_status id=%s" % (int(_qpos or 1), _id)}
+        _launch(_payload)
         return {"ok": True, "id": _id, "status": "running",
                 "hint": "Provjeri sa subagent_status id=%s" % _id}
     except Exception as e:
@@ -214,7 +353,7 @@ def tool_subagent_bg(harness, args):
 
 
 def tool_subagent_batch(harness, args):
-    """SUBAGENT_BATCH_V1: multiple sub-agents in parallel (default up to 8, env GAMA_SUBAGENT_BATCH_MAX up to 16); return summaries."""
+    """SUBAGENT_BATCH_V1: multiple sub-agents in parallel (default concurrency 8, env GAMA_SUBAGENT_BATCH_MAX up to 16; queue up to GAMA_SUBAGENT_BATCH_QUEUE_MAX default 64)."""
     h = harness
     _ACTIVE_SUBS = h._ACTIVE_SUBS
     _ACTIVE_SUBS_LOCK = h._ACTIVE_SUBS_LOCK
@@ -249,18 +388,26 @@ def tool_subagent_batch(harness, args):
             _batch_max = max(2, min(16, int(os.environ.get("GAMA_SUBAGENT_BATCH_MAX", "8") or "8")))
         except Exception:
             _batch_max = 8
+        try:
+            _qenv = int(os.environ.get("GAMA_SUBAGENT_BATCH_QUEUE_MAX", "64") or "64")
+        except Exception:
+            _qenv = 64
+        _queue_max = max(_batch_max, min(512, _qenv))
         _tasks = _a.get("tasks")
         if not isinstance(_tasks, list) or not _tasks:
-            return {"ok": False, "err": "tasks must be a non-empty list (max %d)" % _batch_max}
+            return {"ok": False,
+                    "err": "tasks must be a non-empty list (max %d parallel (queue up to %d))" % (
+                        _batch_max, _queue_max)}
         _requested_n = len(_tasks)
         try:
             _cur_is_sub = str(_CUR_SID_V.get() or "").startswith("sub-")
         except Exception:
             _cur_is_sub = False
         if _cur_is_sub:
-            _batch_max = min(_batch_max, 2)  # child fanout cap: avoid 8x8=64 explosion
-        _truncated_n = max(0, _requested_n - _batch_max)
-        _tasks = _tasks[:_batch_max]
+            _batch_max = min(_batch_max, 2)  # child fanout concurrency cap (no task truncation)
+            _queue_max = max(_batch_max, min(512, _qenv))
+        _truncated_n = max(0, _requested_n - _queue_max)
+        _tasks = _tasks[:_queue_max]
         try:
             _depth = int(getattr(_SUB_DEPTH, "d", 0) or 0)
         except Exception:
@@ -312,6 +459,7 @@ def tool_subagent_batch(harness, args):
             _pb_child_prof = _PMb1.child_profile_for_sid(_pb_sid, parent_profile=_pb_active_prof, kind="subagent")
         except Exception:
             _pb_child_prof = _pb_active_prof
+
         def _one_inner(_it):
             try:  # SUBAGENT_BATCH_CTX_V1 (20.12.2026): ThreadPoolExecutor cuva contextvars
                 _CUR_SID_V.set(_pb_sid)
@@ -372,6 +520,7 @@ def tool_subagent_batch(harness, args):
                     "learnings": _r.get("learnings"),
                     "steps": _r.get("steps"), "engine": _r.get("engine"),
                     "usage": _r.get("usage"), "ms": int((time.time() - _t0) * 1000)}
+
         def _one(_it):
             _tok_b = None
             try:
@@ -423,6 +572,10 @@ def tool_subagent_batch(harness, args):
                         _deadline_mark(_kb)
                     except Exception:
                         pass
+                    try:
+                        _cancel_token_sid(_kb, "cancelled")
+                    except Exception:
+                        pass
             except Exception:
                 pass
         finally:
@@ -432,10 +585,12 @@ def tool_subagent_batch(harness, args):
                 pass
         _out_b = {"ok": any(x.get("ok") for x in _res), "count": len(_res),
                   "requested": _requested_n, "parallel": len(_tasks) > 1,
+                  "queued": max(0, len(_tasks) - _batch_max),
+                  "max_parallel": min(_batch_max, len(_tasks)),
                   "wall_ms": int((time.time() - _t0) * 1000), "results": _res}
         if _truncated_n:
             _out_b["truncated"] = _truncated_n
-            _out_b["max_tasks"] = _batch_max
+            _out_b["max_tasks"] = _queue_max
         return _out_b
     except Exception as e:
         return {"ok": False, "err": "subagent_batch: %s" % str(e)[:200]}

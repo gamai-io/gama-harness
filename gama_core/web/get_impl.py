@@ -2288,6 +2288,18 @@ class _ExtractedHarnessHandlerMethods:
                                  "model": str(_ar.get("model") or "")}
                 except Exception:
                     _sub_info = {"sub": True, "sub_sid": _sidq, "status": "running" if _actq else "done", "model": ""}
+                try:  # BATCH 183: durable child session metadata survives restart
+                    with SESSIONS_LOCK:
+                        _sm_child = dict((SESS_META.get(_sidq) or {}))
+                    if isinstance(_sub_info, dict) and _sm_child:
+                        for _sk in ("parent_sid", "role", "description", "model",
+                                    "agent_mode", "agent_permission", "temperature"):
+                            if _sm_child.get(_sk) not in (None, "") and not _sub_info.get(_sk):
+                                _sub_info[_sk] = _sm_child.get(_sk)
+                        if not _sub_info.get("parent_sid"):
+                            _sub_info["parent_sid"] = str(_sm_child.get("parent_sid") or "")
+                except Exception:
+                    pass
                 try:  # SUB_FAILED_STATUS_V1
                     if _sub_info and str(_sub_info.get("status") or "") == "done":
                         with _BG_SUBS_LOCK:
