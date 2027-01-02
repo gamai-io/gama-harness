@@ -18,7 +18,13 @@ def sess_load(harness):
     time = h.time
     try:
         _ss = _sess_store_mod()
-        if _ss is not None and _ss.dir_enabled():
+        _store_on = False
+        if _ss is not None:
+            try:
+                _store_on = bool(_ss.store_enabled() if hasattr(_ss, "store_enabled") else _ss.dir_enabled())
+            except Exception:
+                _store_on = False
+        if _store_on:
             data = {}
             try:
                 data = _ss.load_all()

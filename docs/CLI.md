@@ -44,11 +44,13 @@ Standalone curses terminal UI (stdlib only) for a running harness (`--base`/`GAM
 
 ```bash
 gama-tui                      # interactive TUI
-gama-tui --prompt "..."       # one-shot
+gama-tui -c                   # continue latest session (interactive)
+gama-tui -s <sid>             # resume a specific session (explicit wins over -c)
+gama-tui --prompt "..."       # one-shot (combine with -c/-s to continue)
 gama-tui --health | --list-models | --list-approvals
 ```
 
-Ctrl+P opens the command palette; themes are selectable. `/permissions [mode]` (alias `/perm`) shows or sets the session permission mode (`default|plan|ask|acceptEdits|yolo`) through `POST /permissions/mode`, and the header/statusline displays the current mode.
+Ctrl+P opens the command palette; themes are selectable. `/permissions [mode]` (alias `/perm`) shows or sets the session permission mode (`default|plan|ask|acceptEdits|yolo`) through `POST /permissions/mode`, and the header/statusline displays the current mode. `/attach <file>` (alias `/prilog`) uploads a local file to the current session, `/attachments` lists them, `/detach` removes, and `/lang bs|en` switches UI language.
 
 ## VS Code extension (unpublished, v0.3)
 

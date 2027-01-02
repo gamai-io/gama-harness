@@ -50,7 +50,13 @@ def sess_persist_locked(harness):
                 elif _m.get("n") != _n:
                     _sess_meta_touch(_k, ts=_now, n=_n)
             _ss = _sess_store_mod()
-            _dir_mode = bool(_ss is not None and _ss.dir_enabled())
+            _store_on = False
+            if _ss is not None:
+                try:
+                    _store_on = bool(_ss.store_enabled() if hasattr(_ss, "store_enabled") else _ss.dir_enabled())
+                except Exception:
+                    _store_on = False
+            _dir_mode = _store_on
             if _dir_mode:
                 _cur_map = {t[0]: t for t in _sig}
                 _deleted = [x for x in list(_SESS_DELETED) if x]
@@ -63,19 +69,52 @@ def sess_persist_locked(harness):
                     return
                 data = {k: list(v) for k, v in SESSIONS.items()}
         if _dir_mode:
+            _res = {}
+            _save_exc = False
             try:
                 _res = _ss.save_many(_changed, deleted=_deleted)
+                if not isinstance(_res, dict):
+                    _res = {}
                 if _res.get("failed"):
                     log("SESSION_DIR_STORE_V1 save failed=%s" % _res.get("failed"), "warn")
             except Exception as _wse:
+                _save_exc = True
                 log("SESSION_DIR_STORE_V1 save greska: %s" % str(_wse)[:120], "warn")
             try:
-                for _ds in _deleted:
-                    _SESS_DELETED.discard(_ds)
-                _SESS_DIR_LAST_SIG.clear()
-                _SESS_DIR_LAST_SIG.update({k: _t for k, _t in _cur_map.items() if k in SESSIONS})
-                _sess_meta_save()
-                h._SESS_LAST_SIG = _sig
+                _failed_sids = set()
+                _raw_failed = _res.get("failed")
+                if isinstance(_raw_failed, (list, tuple, set)):
+                    _failed_n = len(_raw_failed)
+                    for _fs in _raw_failed:
+                        if _fs is not None:
+                            _failed_sids.add(str(_fs))
+                else:
+                    try:
+                        _failed_n = int(_raw_failed or 0)
+                    except Exception:
+                        _failed_n = 1 if _raw_failed else 0
+                for _er in (_res.get("errors") or []):
+                    if isinstance(_er, dict) and _er.get("sid") is not None:
+                        _failed_sids.add(str(_er.get("sid")))
+                _all_failed = bool(_save_exc) or (_failed_n > 0 and not _failed_sids)
+                if not _all_failed:
+                    for _ds in _deleted:
+                        if str(_ds) not in _failed_sids:
+                            _SESS_DELETED.discard(_ds)
+                    _new_last = {}
+                    for _k, _t in _cur_map.items():
+                        if _k not in SESSIONS:
+                            continue
+                        if str(_k) in _failed_sids:
+                            if _k in _SESS_DIR_LAST_SIG:
+                                _new_last[_k] = _SESS_DIR_LAST_SIG[_k]
+                        else:
+                            _new_last[_k] = _t
+                    _SESS_DIR_LAST_SIG.clear()
+                    _SESS_DIR_LAST_SIG.update(_new_last)
+                    if _failed_n == 0 and not _save_exc:
+                        _sess_meta_save()
+                        h._SESS_LAST_SIG = _sig
             except Exception:
                 pass
             return

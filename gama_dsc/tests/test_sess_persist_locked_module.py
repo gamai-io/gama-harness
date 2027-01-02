@@ -251,24 +251,27 @@ def test_dir_mode_deleted_triggers_save_even_if_unchanged(tmp_path):
     assert "a2" not in h._SESS_DELETED
 
 
-def test_dir_mode_failed_result_logs_warn_but_updates(tmp_path):
+def test_dir_mode_failed_result_logs_warn_and_keeps_retry_markers(tmp_path):
     st = FakeStore(result={"failed": ["a"]})
     h = make_h(tmp_path, store=st)
     h.SESSIONS["a"] = msgs("x")
     spl.sess_persist_locked(h)
     assert any("save failed" in m and lvl == "warn" for m, lvl in h.logs)
-    assert h._SESS_LAST_SIG is not None
+    assert h._SESS_LAST_SIG is None
+    assert "a" not in h._SESS_DIR_LAST_SIG
+    spl.sess_persist_locked(h)
+    assert len(st.calls) == 2
 
 
-def test_dir_mode_save_exception_logged_and_state_still_updated(tmp_path):
+def test_dir_mode_save_exception_logged_and_keeps_tombstone(tmp_path):
     st = FakeStore(raises=OSError("disk full"))
     h = make_h(tmp_path, store=st)
     h.SESSIONS["a"] = msgs("x")
     h._SESS_DELETED.add("d")
     spl.sess_persist_locked(h)
     assert any("greska" in m and "disk full" in m for m, _ in h.logs)
-    assert "d" not in h._SESS_DELETED
-    assert h._SESS_LAST_SIG is not None
+    assert "d" in h._SESS_DELETED
+    assert h._SESS_LAST_SIG is None
 
 
 def test_dir_mode_meta_save_error_leaves_sig(tmp_path):

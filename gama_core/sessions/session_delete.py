@@ -52,7 +52,13 @@ def session_delete(harness, sid):  # SESSION_DELETE_V1: real server-side delete 
             _SESS_DELETED.add(_sid)
             try:
                 _ssd = _sess_store_mod()
-                if _ssd is not None and _ssd.dir_enabled():
+                _store_on = False
+                if _ssd is not None:
+                    try:
+                        _store_on = bool(_ssd.store_enabled() if hasattr(_ssd, "store_enabled") else _ssd.dir_enabled())
+                    except Exception:
+                        _store_on = False
+                if _store_on:
                     _ssd.delete_session(_sid)
                     _ssd.cleanup_session_artifacts(_sid, data_root=DATA_DIR)
                     _SESS_DIR_LAST_SIG.pop(_sid, None)

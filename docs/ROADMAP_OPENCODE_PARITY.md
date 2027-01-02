@@ -73,8 +73,7 @@ research, and a GAMACODE codebase gap audit. This is a plan, not a claim of pari
     agent frontmatter `permission`/`steps`/`temperature`/`mode`, `tools: *` full access when
     explicitly allowed.
 15. **Unified background jobs + notifications**; TUI jobs/process overlay with logs/cancel/wait.
-16. **SQLite WAL session store**: migrate `_sessions.json`, per-session atomic append, lifetime
-    cost, CLI `-c`/`-s`, move runtime state out of repo root.
+16. **SQLite WAL session store** — **implemented batch 182** (`gama_session_store.py` optional `GAMA_SESSION_STORE=sqlite|sqlite3|wal|db` mode with `sessions` table + WAL/synchronous=NORMAL/busy_timeout, full API dispatch for save/load/load_all/delete/save_many/list_sids/migrate_from_monolith, `append_message`/`append_messages` per-session BEGIN IMMEDIATE atomic append with hist cap, `session_count`/`db_stats`, 0600 db / 0700 dir perms, symlink rejection, corrupt-db quarantine + recreate; harness `sess_load`/`sess_persist_locked`/`session_delete` use `store_enabled()` fallback `dir_enabled()`, failed saves keep retry markers/tombstones; legacy dir/file modes unchanged). Runtime state: `GAMA_STATE_DIR` supported as `DATA_DIR` fallback in `startup_wiring.py` and session store `_data_root` (precedence `GAMA_DATA_DIR` → `GAMA_STATE_DIR` → WORKDIR/repo). Lifetime per-session cost: `session_cost_lifetime.py` incremental usage.jsonl scan + `/cost` dispatcher additive `lifetime_cost_usd`/`session_cost_total_usd`. TUI CLI: `-c`/`--continue` latest session + `-s`/`--session <sid>` override (explicit wins), prompt mode uses chosen sid, interactive App restores chosen sid. Remaining: make SQLite default after migration soak, session search over SQLite/FTS, automatic prune/compaction policy.
 17. **MCP/plugin ergonomics**: pooling, OAuth/elicitation, resilient reconnect, lazy loading,
     plugin transforms/hooks, command `allowed-tools` enforcement.
 18. **Benchmark vs OpenCode**: complete SWE-bench mini20 env specs (current live subset: 1/2
@@ -86,6 +85,6 @@ research, and a GAMACODE codebase gap audit. This is a plan, not a claim of pari
 ## Immediate next batches
 
 - **Batch 176:** TUI Batch C (pending edits/approvals diff/apply/deny, plan/build switch, sessions fork/export/search/resume, `!cmd`/PTY).
-- **Batch 182:** SQLite WAL session store migration + runtime state out of repo root + lifetime cost + CLI `-c`/`-s` (roadmap 16) / remaining SWE-bench env specs.
-- **Batch 183:** subagents v2 (queue/cancel/worktrees/durable child sessions) or remaining TUI overlays + MCP ergonomics by priority.
+- **Batch 183:** subagents v2 (queue instead of cap error, cancel token in loop, durable child sessions + parent_sid, worktree merge/reject/test/diff).
+- **Batch 184:** remaining SWE-bench env specs / official Docker grader slice + same-model OpenCode comparison prep.
 - Then Wave 3 OpenCode import + unified incremental code index + remaining SWE-bench env specs.

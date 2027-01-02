@@ -21,11 +21,13 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
 import tempfile
 import threading
 import time
 
 ENABLE_VALUES = frozenset(("dir", "directory", "files", "1", "on", "true"))
+SQLITE_VALUES = frozenset(("sqlite", "sqlite3", "wal", "db"))
 DEFAULT_HIST_MAX = 1000
 STORE_VERSION = 1
 
@@ -41,6 +43,9 @@ def _data_root():
     env = str(os.environ.get("GAMA_DATA_DIR") or "").strip()
     if env:
         return os.path.abspath(os.path.expanduser(env))
+    st = str(os.environ.get("GAMA_STATE_DIR") or "").strip()
+    if st:
+        return os.path.abspath(os.path.expanduser(st))
     return _repo_workdir()
 
 
@@ -61,6 +66,15 @@ def dir_enabled():
     return raw in ENABLE_VALUES
 
 
+def sqlite_enabled():
+    raw = str(os.environ.get("GAMA_SESSION_STORE") or "").strip().lower()
+    return raw in SQLITE_VALUES
+
+
+def store_enabled():
+    return dir_enabled() or sqlite_enabled()
+
+
 def store_dir(base=None):
     if base is not None and str(base).strip() != "":
         return os.path.abspath(os.path.expanduser(str(base)))
@@ -68,6 +82,32 @@ def store_dir(base=None):
     if env:
         return os.path.abspath(os.path.expanduser(env))
     return os.path.join(_data_root(), "sessions")
+
+
+def _is_db_file(p):
+    return str(p).lower().endswith(".db")
+
+
+def sqlite_path(base=None):
+    env = str(os.environ.get("GAMA_SESSION_DB") or "").strip()
+    if env:
+        path = os.path.abspath(os.path.expanduser(env))
+    elif base is not None and str(base).strip() != "":
+        b = os.path.abspath(os.path.expanduser(str(base)))
+        path = b if _is_db_file(b) else os.path.join(b, "sessions.db")
+    else:
+        sdir = str(os.environ.get("GAMA_SESSION_STORE_DIR") or "").strip()
+        if sdir:
+            d = os.path.abspath(os.path.expanduser(sdir))
+            path = d if _is_db_file(d) else os.path.join(d, "sessions.db")
+        else:
+            path = os.path.join(_data_root(), "sessions.db")
+    if os.path.islink(path):
+        raise ValueError("sqlite db is a symlink")
+    parent = os.path.dirname(path) or "."
+    if os.path.islink(parent):
+        raise ValueError("sqlite db dir is a symlink")
+    return path
 
 
 def _sid_hash(sid):
@@ -214,7 +254,124 @@ def _quarantine(path):
         return None
 
 
+def _chmod_sqlite(path):
+    for p in (path, path + "-wal", path + "-shm"):
+        try:
+            if os.path.exists(p) and not os.path.islink(p):
+                os.chmod(p, 0o600)
+        except Exception:
+            pass
+
+
+def _quarantine_sqlite(path):
+    moved = []
+    ts = int(time.time())
+    dst = path + ".corrupt.%d" % ts
+    n = 1
+    while os.path.lexists(dst):
+        dst = path + ".corrupt.%d.%d" % (ts, n)
+        n += 1
+    for suf, target in (("", dst), ("-wal", dst + "-wal"), ("-shm", dst + "-shm")):
+        src = path + suf
+        try:
+            if os.path.islink(src) or not os.path.exists(src):
+                continue
+            os.replace(src, target)
+            try:
+                os.chmod(target, 0o600)
+            except Exception:
+                pass
+            moved.append(target)
+        except Exception:
+            continue
+    return dst if moved else None
+
+
+def _sqlite_init_conn(path):
+    conn = sqlite3.connect(path, timeout=10)
+    conn.isolation_level = None
+    try:
+        conn.execute("PRAGMA busy_timeout=10000")
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA temp_store=MEMORY")
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS sessions ("
+            "sid TEXT PRIMARY KEY, messages TEXT NOT NULL, ts REAL NOT NULL, v INTEGER NOT NULL)"
+        )
+        conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+        return conn
+    except Exception:
+        try:
+            conn.close()
+        except Exception:
+            pass
+        raise
+
+
+def _sqlite_conn(base=None):
+    path = sqlite_path(base)
+    d = os.path.dirname(path) or "."
+    _ensure_dir(d)
+    if os.path.islink(path):
+        raise ValueError("sqlite db is a symlink")
+    for attempt in range(2):
+        try:
+            conn = _sqlite_init_conn(path)
+            _chmod_sqlite(path)
+            return conn
+        except sqlite3.DatabaseError:
+            if attempt == 0:
+                try:
+                    _quarantine_sqlite(path)
+                except Exception:
+                    pass
+                continue
+            raise
+    raise sqlite3.DatabaseError("sqlite open failed")
+
+
+def _parse_row_msgs(raw, sid=None):
+    try:
+        msgs = json.loads(raw)
+    except Exception:
+        return None
+    if not isinstance(msgs, list):
+        return None
+    return msgs
+
+
 def load_session(sid, base=None):
+    if sqlite_enabled():
+        try:
+            s = _validate_sid(sid)
+            path = sqlite_path(base)
+        except Exception:
+            return None
+        if not os.path.lexists(path) or os.path.islink(path):
+            return None
+        conn = None
+        try:
+            conn = _sqlite_conn(base)
+            row = conn.execute(
+                "SELECT messages, v FROM sessions WHERE sid = ?", (s,)
+            ).fetchone()
+        except Exception:
+            return None
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+        if not row:
+            return None
+        if row[1] != STORE_VERSION:
+            return None
+        msgs = _parse_row_msgs(row[0], s)
+        if msgs is None:
+            return None
+        return msgs
     try:
         path = session_path(sid, base)
     except Exception:
@@ -244,6 +401,33 @@ def load_session(sid, base=None):
 
 def load_all(base=None):
     out = {}
+    if sqlite_enabled():
+        try:
+            path = sqlite_path(base)
+        except Exception:
+            return out
+        if not os.path.lexists(path) or os.path.islink(path):
+            return out
+        conn = None
+        try:
+            conn = _sqlite_conn(base)
+            rows = conn.execute("SELECT sid, messages, v FROM sessions").fetchall()
+        except Exception:
+            return out
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+        for sid, raw, v in rows:
+            if v != STORE_VERSION or not isinstance(sid, str) or not sid:
+                continue
+            msgs = _parse_row_msgs(raw, sid)
+            if msgs is None:
+                continue
+            out[sid] = msgs
+        return out
     try:
         d = store_dir(base)
     except Exception:
@@ -330,6 +514,18 @@ def _write_atomic(path, payload):
     return path
 
 
+def _save_file_unlocked(s, msgs, path):
+    if os.path.islink(path):
+        raise ValueError("target is a symlink")
+    payload = {
+        "v": STORE_VERSION,
+        "sid": s,
+        "messages": msgs,
+        "ts": time.time(),
+    }
+    return _write_atomic(path, payload)
+
+
 def save_session(sid, messages, base=None, hist_max=None):
     s = _validate_sid(sid)
     if not isinstance(messages, (list, tuple)):
@@ -338,22 +534,75 @@ def save_session(sid, messages, base=None, hist_max=None):
     msgs = list(messages)
     if cap and cap > 0 and len(msgs) > cap:
         msgs = msgs[-cap:]
+    if sqlite_enabled():
+        path = sqlite_path(base)
+        conn = None
+        try:
+            conn = _sqlite_conn(base)
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.execute(
+                    "INSERT INTO sessions (sid, messages, ts, v) VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(sid) DO UPDATE SET messages=excluded.messages, "
+                    "ts=excluded.ts, v=excluded.v",
+                    (s, json.dumps(msgs, ensure_ascii=False, default=str), time.time(), STORE_VERSION),
+                )
+                conn.execute("COMMIT")
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
+            _chmod_sqlite(path)
+            return path
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
     path = session_path(s, base)
     d = os.path.dirname(path)
     _ensure_dir(d)
     with _SessionLock(path):
         if os.path.islink(path):
             raise ValueError("target is a symlink")
-        payload = {
-            "v": STORE_VERSION,
-            "sid": s,
-            "messages": msgs,
-            "ts": time.time(),
-        }
-        return _write_atomic(path, payload)
+        return _save_file_unlocked(s, msgs, path)
 
 
 def delete_session(sid, base=None):
+    if sqlite_enabled():
+        try:
+            s = _validate_sid(sid)
+            path = sqlite_path(base)
+        except Exception:
+            return False
+        if not os.path.lexists(path) or os.path.islink(path):
+            return False
+        conn = None
+        try:
+            conn = _sqlite_conn(base)
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                cur = conn.execute("DELETE FROM sessions WHERE sid = ?", (s,))
+                removed = cur.rowcount if cur.rowcount is not None else 0
+                conn.execute("COMMIT")
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                return False
+            return removed > 0
+        except Exception:
+            return False
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
     try:
         path = session_path(sid, base)
     except Exception:
@@ -375,6 +624,67 @@ def delete_session(sid, base=None):
         return False
 
 
+def _save_many_sqlite(items, deleted, base):
+    saved = 0
+    failed = 0
+    removed = 0
+    errors = []
+    conn = None
+    try:
+        path = sqlite_path(base)
+        conn = _sqlite_conn(base)
+        conn.execute("BEGIN IMMEDIATE")
+        cap = _hist_max()
+        for sid, msgs in items:
+            try:
+                s = _validate_sid(sid)
+                if not isinstance(msgs, (list, tuple)):
+                    raise ValueError("messages must be a list")
+                m = list(msgs)
+                if cap and cap > 0 and len(m) > cap:
+                    m = m[-cap:]
+                conn.execute(
+                    "INSERT INTO sessions (sid, messages, ts, v) VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(sid) DO UPDATE SET messages=excluded.messages, "
+                    "ts=excluded.ts, v=excluded.v",
+                    (s, json.dumps(m, ensure_ascii=False, default=str), time.time(), STORE_VERSION),
+                )
+                saved += 1
+            except Exception as e:
+                failed += 1
+                errors.append({"sid": str(sid), "error": str(e)[:200]})
+        for sid in (deleted or []):
+            try:
+                s = _validate_sid(sid)
+                cur = conn.execute("DELETE FROM sessions WHERE sid = ?", (s,))
+                if cur.rowcount and cur.rowcount > 0:
+                    removed += 1
+            except Exception as e:
+                failed += 1
+                errors.append({"sid": str(sid), "error": str(e)[:200]})
+        conn.execute("COMMIT")
+        _chmod_sqlite(path)
+        return {
+            "saved": saved,
+            "deleted": removed,
+            "failed": failed,
+            "errors": errors,
+        }
+    except Exception:
+        if conn is not None:
+            try:
+                conn.execute("ROLLBACK")
+            except Exception:
+                pass
+        return None
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
 def save_many(sessions, deleted=None, base=None):
     saved = 0
     failed = 0
@@ -385,6 +695,10 @@ def save_many(sessions, deleted=None, base=None):
         items = list(sessions.items())
     else:
         items = []
+    if sqlite_enabled():
+        _res = _save_many_sqlite(items, deleted, base)
+        if _res is not None:
+            return _res
     for sid, msgs in items:
         try:
             save_session(sid, msgs, base=base)
@@ -409,6 +723,160 @@ def save_many(sessions, deleted=None, base=None):
 
 def list_sids(base=None):
     return sorted(load_all(base=base).keys())
+
+
+def _append_file(s, new_msgs, base):
+    path = session_path(s, base)
+    _ensure_dir(os.path.dirname(path))
+    with _SessionLock(path):
+        if os.path.islink(path):
+            raise ValueError("target is a symlink")
+        cur = []
+        if os.path.lexists(path):
+            try:
+                obj = _read_json_file(path)
+            except Exception:
+                _quarantine(path)
+                obj = None
+            if isinstance(obj, dict) and obj.get("v") == STORE_VERSION:
+                m = obj.get("messages")
+                if isinstance(m, list):
+                    cur = list(m)
+        combined = cur + list(new_msgs)
+        cap = _hist_max()
+        if cap and cap > 0 and len(combined) > cap:
+            combined = combined[-cap:]
+        _write_atomic(path, {
+            "v": STORE_VERSION,
+            "sid": s,
+            "messages": combined,
+            "ts": time.time(),
+        })
+        return len(combined)
+
+
+def append_messages(sid, msgs, base=None):
+    s = _validate_sid(sid)
+    if not isinstance(msgs, (list, tuple)):
+        raise ValueError("messages must be a list")
+    new = []
+    for m in msgs:
+        if not isinstance(m, dict):
+            raise ValueError("messages must be dicts")
+        new.append(m)
+    if sqlite_enabled():
+        path = sqlite_path(base)
+        conn = None
+        try:
+            conn = _sqlite_conn(base)
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = conn.execute(
+                    "SELECT messages, v FROM sessions WHERE sid = ?", (s,)
+                ).fetchone()
+                cur = []
+                if row and row[1] == STORE_VERSION:
+                    parsed = _parse_row_msgs(row[0])
+                    if parsed is not None:
+                        cur = parsed
+                combined = cur + new
+                cap = _hist_max()
+                if cap and cap > 0 and len(combined) > cap:
+                    combined = combined[-cap:]
+                conn.execute(
+                    "INSERT INTO sessions (sid, messages, ts, v) VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(sid) DO UPDATE SET messages=excluded.messages, "
+                    "ts=excluded.ts, v=excluded.v",
+                    (s, json.dumps(combined, ensure_ascii=False, default=str),
+                     time.time(), STORE_VERSION),
+                )
+                conn.execute("COMMIT")
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
+            _chmod_sqlite(path)
+            return len(combined)
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+    return _append_file(s, new, base)
+
+
+def append_message(sid, msg, base=None):
+    if not isinstance(msg, dict):
+        raise ValueError("message must be a dict")
+    return append_messages(sid, [msg], base=base)
+
+
+def session_count(base=None):
+    if sqlite_enabled():
+        try:
+            path = sqlite_path(base)
+        except Exception:
+            return 0
+        if not os.path.lexists(path) or os.path.islink(path):
+            return 0
+        conn = None
+        try:
+            conn = _sqlite_conn(base)
+            rows = conn.execute("SELECT messages, v FROM sessions").fetchall()
+        except Exception:
+            return 0
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+        n = 0
+        for raw, v in rows:
+            if v == STORE_VERSION and _parse_row_msgs(raw) is not None:
+                n += 1
+        return n
+    return len(load_all(base=base))
+
+
+def db_stats(base=None):
+    if not sqlite_enabled():
+        mode = "dir" if dir_enabled() else "file"
+        return {"ok": False, "mode": mode, "path": None, "sessions": 0,
+                "bytes": 0, "wal": None}
+    path = None
+    try:
+        path = sqlite_path(base)
+        conn = _sqlite_conn(base)
+        try:
+            row = conn.execute("PRAGMA journal_mode").fetchone()
+            jm = str(row[0] if row else "").strip().lower()
+            rows = conn.execute("SELECT messages, v FROM sessions").fetchall()
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+        n = 0
+        for raw, v in rows:
+            if v == STORE_VERSION and _parse_row_msgs(raw) is not None:
+                n += 1
+        size = os.path.getsize(path) if os.path.exists(path) else 0
+        wal_size = 0
+        try:
+            if os.path.exists(path + "-wal"):
+                wal_size = os.path.getsize(path + "-wal")
+        except Exception:
+            pass
+        return {"ok": True, "mode": "sqlite", "path": path, "sessions": n,
+                "bytes": size, "wal": jm, "wal_bytes": wal_size,
+                "journal_mode": jm}
+    except Exception as e:
+        return {"ok": False, "mode": "sqlite", "path": path, "sessions": 0,
+                "bytes": 0, "wal": None, "error": str(e)[:200]}
 
 
 def migrate_from_monolith(legacy_path, base=None):

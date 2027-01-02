@@ -45,6 +45,20 @@ def _external_slash_dispatch(harness, sid, text):
         import gama_slash as _GS
     except Exception:
         return None
+
+    def _cost_row(_s):
+        try:
+            _c24 = _session_cost_24h(_s)
+        except Exception:
+            _c24 = 0.0
+        try:
+            from gama_core.sessions.session_cost_lifetime import session_cost_lifetime as _scl
+            _life = float(_scl(h, _s))
+        except Exception:
+            _life = 0.0
+        return {"ok": True, "session_cost_usd": _c24,
+                "lifetime_cost_usd": _life, "session_cost_total_usd": _life}
+
     _ctx = {
         "sid": sid, "session_id": sid, "cwd": os.getcwd(),
         "clear": lambda _s: {"ok": True, "say": "Kontekst je obrisan."},
@@ -54,7 +68,7 @@ def _external_slash_dispatch(harness, sid, text):
         "models": lambda: list_models(),
         "stats": lambda: {"ok": True, "uptime_s": int(time.time() - _BOOT_TS),
                           "sessions": len(SESSIONS), "tools": len(TOOLS) + len(MCP_TOOLS)},
-        "cost": lambda _s: {"ok": True, "session_cost_usd": _session_cost_24h(_s)},
+        "cost": _cost_row,
         "context": lambda _s: {"ok": True, "messages": len(_sess_deque(_s)),
                                "tokens_est": _hist_tokens(list(_sess_deque(_s)))},
         "mcp_list": lambda: _slash_mcp_names(),

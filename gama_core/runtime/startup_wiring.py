@@ -62,8 +62,15 @@ def init_data_dir(harness):
     WORKDIR = getattr(harness, "WORKDIR", os.getcwd())
     try:
         _gdd_env = str(os.environ.get("GAMA_DATA_DIR") or "").strip()
+        _gsd_env = str(os.environ.get("GAMA_STATE_DIR") or "").strip()
         harness._gdd_env = _gdd_env
-        DATA_DIR = os.path.abspath(os.path.expanduser(_gdd_env)) if _gdd_env else WORKDIR
+        harness._state_dir_env = _gsd_env
+        if _gdd_env:
+            DATA_DIR = os.path.abspath(os.path.expanduser(_gdd_env))
+        elif _gsd_env:
+            DATA_DIR = os.path.abspath(os.path.expanduser(_gsd_env))
+        else:
+            DATA_DIR = WORKDIR
         if DATA_DIR != WORKDIR:
             os.makedirs(DATA_DIR, exist_ok=True)
     except Exception:

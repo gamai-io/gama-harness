@@ -4064,9 +4064,11 @@ def stream_chat(prompt, sid, model=None, token="", base=DEFAULT_BASE,
     }
 
 
-def run_prompt(prompt, model=None, token="", base=DEFAULT_BASE):
-    sid = "tui-%d" % int(time.time())
-    r = chat(prompt, sid, model=model, token=token, base=base)
+def run_prompt(prompt, model=None, token="", base=DEFAULT_BASE, sid=None):
+    _sid = str(sid).strip() if sid is not None else ""
+    if not _sid:
+        _sid = "tui-%d" % int(time.time())
+    r = chat(prompt, _sid, model=model, token=token, base=base)
     print(r.get("say") or "")
     return 0 if r.get("ok") else 1
 
@@ -4240,6 +4242,88 @@ def list_sessions(token="", base=DEFAULT_BASE):
     return {"ok": bool(r.get("ok")), "items": items,
             "count": d.get("count", len(items)),
             "status": r.get("status"), "err": r.get("err")}
+
+
+def _session_ts_key(rec, keys=("ts", "updated_at", "last_ts", "mtime")):
+    """Return first numeric timestamp found in rec/keys, or None."""
+    if isinstance(rec, dict):
+        for k in keys:
+            if k in rec and rec.get(k) is not None:
+                try:
+                    return float(rec.get(k))
+                except Exception:
+                    continue
+    elif isinstance(rec, (int, float)):
+        try:
+            return float(rec)
+        except Exception:
+            return None
+    return None
+
+
+def latest_session_sid(token="", base=DEFAULT_BASE):
+    """Return most recent session sid from server, falling back to local index. Never raises."""
+    try:
+        r = list_sessions(token, base)
+        items = r.get("items") if isinstance(r, dict) else None
+        if isinstance(items, list):
+            cands = []
+            for it in items:
+                if not isinstance(it, dict):
+                    continue
+                s = str(it.get("sid") or "").strip()
+                if s:
+                    cands.append((s, _session_ts_key(it)))
+            if cands:
+                timed = [c for c in cands if c[1] is not None]
+                if timed:
+                    best = max(timed, key=lambda c: c[1])
+                    return best[0]
+                return cands[0][0]
+    except Exception:
+        pass
+    try:
+        store = _read_sids()
+        rows = []
+        if isinstance(store, dict):
+            for s, rec in store.items():
+                s = str(s or "").strip()
+                if not s:
+                    continue
+                v = _session_ts_key(rec, ("ts", "updated_at", "updated", "last_ts"))
+                rows.append((s, v if v is not None else 0.0))
+        if rows:
+            rows.sort(key=lambda c: c[1], reverse=True)
+            return rows[0][0]
+    except Exception:
+        pass
+    return ""
+
+
+def resolve_cli_session(continue_flag, session_arg, token="", base=DEFAULT_BASE,
+                        local_sid=""):
+    """Resolve explicit --session first, else --continue -> latest session.
+
+    Returns (sid, err); err is non-empty only when --continue found no session.
+    """
+    try:
+        s = str(session_arg or "").strip()
+        if s:
+            return (s, "")
+        if continue_flag:
+            sid = ""
+            try:
+                sid = latest_session_sid(token, base)
+            except Exception:
+                sid = ""
+            if not sid:
+                sid = str(local_sid or "").strip()
+            if sid:
+                return (str(sid).strip(), "")
+            return ("", "greska: nema prethodne sesije za nastavak (--continue)")
+    except Exception:
+        return ("", "greska: nema prethodne sesije za nastavak (--continue)")
+    return ("", "")
 
 
 def session_history(sid, token="", base=DEFAULT_BASE):
@@ -4464,13 +4548,15 @@ def status_summary(token="", base=DEFAULT_BASE):
 
 
 class App:
-    def __init__(self, token, base, model=None, theme=None, config=None, config_path_=None):
+    def __init__(self, token, base, model=None, theme=None, config=None, config_path_=None,
+                 sid=None):
         import curses
         self.curses = curses
         self.token = token
         self.base = base
         self.model = model or ""
-        self.sid = new_sid()
+        _sid_in = str(sid).strip() if sid is not None else ""
+        self.sid = _sid_in or new_sid()
         self.lines = []
         self.stream_text = ""
         self.input = ""
@@ -7111,6 +7197,10 @@ def main(argv=None):
                     help="set permission mode for --sid (no curses)")
     ap.add_argument("--sid", default="local",
                     help="session id for permission flags (default: local)")
+    ap.add_argument("-c", "--continue", dest="continue_", action="store_true",
+                    help="nastavi najnoviju sesiju (latest session)")
+    ap.add_argument("-s", "--session", dest="session", default="",
+                    help="eksplicitni session id za nastavak (resume)")
     ap.add_argument("--model", default="")
     ap.add_argument("--base", default=DEFAULT_BASE)
     ap.add_argument("--token", default="")
@@ -7164,14 +7254,25 @@ def main(argv=None):
             return 1
         print("\n".join(ms) if ms else "(nema modela)")
         return 0
+    resume_sid, _res_err = resolve_cli_session(
+        a.continue_, a.session, token=tok, base=a.base)
+    if _res_err:
+        print(_res_err, file=sys.stderr)
+        return 1
     if a.prompt:
-        return run_prompt(a.prompt, model=a.model or None, token=tok, base=a.base)
+        return run_prompt(a.prompt, model=a.model or None, token=tok, base=a.base,
+                          sid=resume_sid or None)
     try:
         import curses
     except Exception:
         print("curses nije dostupan", file=sys.stderr)
         return 2
-    app = App(tok, a.base, a.model or None)
+    app = App(tok, a.base, a.model or None, sid=resume_sid or None)
+    if resume_sid:
+        try:
+            app.restore_session(resume_sid)
+        except Exception:
+            pass
     try:
         curses.wrapper(app.run)
     except KeyboardInterrupt:
