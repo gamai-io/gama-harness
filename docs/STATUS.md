@@ -1,13 +1,14 @@
 # GAMACODE status (single source of truth)
 
-_Last updated: 2027-01-02 (batch 189; monolith frozen at 5,065 lines)._
+_Last updated: 2027-01-02 (batch 190; monolith frozen at 5,065 lines)._
 
 ## Current snapshot
 
 - Public release: **2.18.5** (public `VERSION` unchanged).
 - `gama_harness.py`: **5,065 lines** (from 97,958 at the refactor baseline; -92,893 / ~94.83%).
-- Full pytest: **28,205 passed, 97 skipped** (plus 1,429 subtests), security directory scan **CLEAN**.
+- Full pytest: **28,250 passed, 97 skipped** (plus 1,429 subtests), security directory scan **CLEAN**.
 - Deployed runtime: canonical + owner/8433/7150 active; fleet oracle/linux3 synced and healthy; `gama-harness-sync` includes `gama_core` and `gama_agent` (fixed 2027-01-01).
+- Batch 190: SWE-bench mini20 3 remaining quirks handled (`psf__requests-1724` quarantined; `pylint-dev__pylint-4551` files-mode F2P + baseline collection-error allowance; `pylint-dev__pylint-4604` baseline error allowance; both marker-gated; fresh live `--prepare-only` 2/2 on 2027-01-02 → 19/20 validated, report `benchmarks/results/2027-01-02-swebench-pylint4551-4604-prepare.json`) and Code Mode `call_tools` concurrent Promise.allSettled-style batch helper (ordered results, shared call quota, timeout/rejected entries, shell alias, prompt guidance).
 - Batch 189: TUI background activity overlay (`/jobs` + aliases; unified jobs/subagents/processes, detail/logs, cancel, bounded wait, refresh, scrubbed rows and overlay keys) backed by authenticated loopback/admin `POST /process` bridge (`list|output|wait|kill`).
 - Monolith composition: ~1,954 compact wrapper pairs + imports are a deliberate compatibility/contract floor; remaining code is wiring, constants, and small helpers.
 

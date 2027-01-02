@@ -48,19 +48,43 @@ startup banner use it, defaulting to `local-coding-v1` when absent.
 ## SWE-bench Verified mini20 env specs
 
 `benchmarks/swebench_env_specs.json` configures all **20/20** mini20 instances.
-Live validation status (2027-01-02, local host-venv prepare/live): **17/20 validated**
-(15 via `--live --prepare-only`: `mwaskom__seaborn-3069/3187`,
+Live validation status (2027-01-02, local host-venv prepare/live): **19/20 validated**
+(17 via `--live --prepare-only`: `mwaskom__seaborn-3069/3187`,
 `psf__requests-1142/1766/1921/2317/2931/5414/6028`,
-`pytest-dev__pytest-10051/10081/5262/5631/5787/5809`; plus 2 previously live-verified:
+`pytest-dev__pytest-10051/10081/5262/5631/5787/5809`,
+`pylint-dev__pylint-4551/4604`; plus 2 previously live-verified:
 `pallets__flask-5014` resolved and `pytest-dev__pytest-10356` unresolved).
-**3 remain unverified/invalid_baseline** due manifest/test-harness quirks:
-`psf__requests-1724` (baseline F2P nodeids already pass locally; manifest F2P list
-does not include the added `test_unicode_method_name`), `pylint-dev__pylint-4551`
-and `pylint-dev__pylint-4604` (manifest F2P contains truncated parametrized nodeids
-with spaces / collection-time missing-symbol imports). Older specs were pinned to
-Python 3.9 and `setuptools<70` where needed; `_parse_pytest_output` now parses the
-outer final pytest summary line (handles "seconds" wording and ignores nested
-captured pytest output). Validate offline with:
+The 3 remaining mini20 quirks are now handled/annotated (20/20 specs configured):
+- `psf__requests-1724` is quarantined via `quarantine_reason` in the env specs
+  (live runs report it as `env_unavailable` / `quarantined` without cloning,
+  installing, preparing or emitting a prediction): py2-only unicode-method bug;
+  py3.9 F2P are network httpbin tests that pass at baseline; the added
+  `test_unicode_method_name` is in P2P (correcting the earlier imprecise note that
+  it was missing from the manifest F2P list).
+- `pylint-dev__pylint-4551` uses `f2p_mode: "files"` (F2P pytest targets are the
+  test-patch file paths instead of truncated parametrized nodeids). This grades
+  whole test-patch files and is therefore looser than manifest nodeid-level F2P:
+  results expose `f2p_mode` to flag the mode. It also sets
+  `baseline_allow_errors: true` to accept a baseline collection error
+  (`rc != 0`, `passed == 0`, `failed == 0`, `errors >= 1`).
+- `pylint-dev__pylint-4604` keeps nodeid F2P and adds
+  `baseline_allow_errors: true` for its baseline collection error.
+- Both pylint specs set specific `baseline_error_markers`
+  (`cannot import name 'get_annotation'/'infer_node' from 'pylint.pyreverse.utils'`
+  for 4551; `cannot import name 'IS_PYPY' from 'pylint.constants'` for 4604), so
+  the collection-error allowance only accepts those expected missing-symbol
+  errors (a broken install/missing dependency is still `invalid_baseline`). The
+  spec loader rejects `baseline_allow_errors: true` without non-empty markers.
+
+Live `--live --prepare-only` validation on 2027-01-02 prepared both pylint specs
+(2/2: `pylint-dev__pylint-4551` baseline rc=2, `pylint-dev__pylint-4604` baseline
+rc=4; report `benchmarks/results/2027-01-02-swebench-pylint4551-4604-prepare.json`),
+raising mini20 live validation to 19/20; only `psf__requests-1724` remains
+quarantined rather than live-validated. No full live model/grading run is claimed
+for the pylint specs, and the local grader is not official/leaderboard. Older specs were pinned to Python 3.9 and `setuptools<70` where
+needed; `_parse_pytest_output` now parses the outer final pytest summary line
+(handles "seconds" wording and ignores nested captured pytest output). Validate
+offline with:
 
 ```bash
 python3 benchmarks/swebench_adapter.py --dry-run --out /tmp/swe_dry.json

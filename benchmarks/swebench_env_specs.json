@@ -84,7 +84,8 @@
         "PySocks"
       ],
       "env": {},
-      "p2p_mode": "nodeids"
+      "p2p_mode": "nodeids",
+      "quarantine_reason": "py2-only unicode-method bug; py3.9 F2P are network httpbin tests that pass at baseline; added test_unicode_method_name is in P2P"
     },
     "psf__requests-1766": {
       "python": "3.9",
@@ -210,7 +211,13 @@
       "env": {
         "SETUPTOOLS_SCM_PRETEND_VERSION": "2.12.2"
       },
-      "p2p_mode": "files"
+      "p2p_mode": "files",
+      "f2p_mode": "files",
+      "baseline_allow_errors": true,
+      "baseline_error_markers": [
+        "cannot import name 'get_annotation' from 'pylint.pyreverse.utils'",
+        "cannot import name 'infer_node' from 'pylint.pyreverse.utils'"
+      ]
     },
     "pylint-dev__pylint-4604": {
       "python": "3.9",
@@ -228,7 +235,11 @@
       "env": {
         "SETUPTOOLS_SCM_PRETEND_VERSION": "2.13.0"
       },
-      "p2p_mode": "files"
+      "p2p_mode": "files",
+      "baseline_allow_errors": true,
+      "baseline_error_markers": [
+        "cannot import name 'IS_PYPY' from 'pylint.constants'"
+      ]
     },
     "pytest-dev__pytest-10051": {
       "python": "3.11",

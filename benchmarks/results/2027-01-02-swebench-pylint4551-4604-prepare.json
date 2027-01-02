@@ -1,0 +1,92 @@
+{
+  "schema_version": 1,
+  "suite": "swebench-verified-mini20",
+  "mode": "live-local-grader",
+  "dataset": "princeton-nlp/SWE-bench_Verified",
+  "split": "test",
+  "model": null,
+  "server": {
+    "version": null,
+    "build": null
+  },
+  "config": {
+    "model": null,
+    "tool_mode": "code",
+    "permission_mode": "yolo",
+    "timeout_s": 300.0,
+    "test_timeout_s": 120.0,
+    "prepare_only": true,
+    "predictions_out": false
+  },
+  "provenance": {
+    "runner": "benchmarks/swebench_adapter.py",
+    "runner_sha256": "26b507e85619b8c00a9b15f566392705a8b9cf6572fe7553328ae2368c1774f3",
+    "manifest_sha256": "f868f42d1b37f051573b34f1ac2495e16a899caadbae6653c7b4756627416fb6",
+    "env_specs_sha256": "0cfd2b3686fd2d3cf0563f9a38ce6bebba375c3547ed658eff3e5a5feb891fd9",
+    "python": "3.12.3",
+    "git_commit": "8b5a5d3ef5b26d48bacafc5e3daabd2174f23449",
+    "command": [
+      "--live",
+      "--prepare-only",
+      "--only",
+      "pylint-dev__pylint-4551,pylint-dev__pylint-4604",
+      "--workdir",
+      "/tmp/opencode/swe_prep_b190e",
+      "--out",
+      "[REDACTED]",
+      "--json"
+    ]
+  },
+  "summary": {
+    "resolved": 0,
+    "unresolved": 0,
+    "errors": 0,
+    "env_skipped": 0,
+    "prepared": 2,
+    "total": 2,
+    "resolved_rate": 0.0
+  },
+  "results": [
+    {
+      "instance_id": "pylint-dev__pylint-4551",
+      "repo": "pylint-dev/pylint",
+      "status": "prepared",
+      "f2p_passed": 0,
+      "f2p_total": 10,
+      "p2p_ok": false,
+      "p2p_passed": 0,
+      "p2p_total": 0,
+      "agent_ms": 0,
+      "patch_bytes": 0,
+      "tests_tampered": false,
+      "prediction_written": false,
+      "error_kind": null,
+      "f2p_mode": "files",
+      "baseline_f2p_rc": 2,
+      "baseline_f2p_failed": true
+    },
+    {
+      "instance_id": "pylint-dev__pylint-4604",
+      "repo": "pylint-dev/pylint",
+      "status": "prepared",
+      "f2p_passed": 0,
+      "f2p_total": 21,
+      "p2p_ok": false,
+      "p2p_passed": 0,
+      "p2p_total": 0,
+      "agent_ms": 0,
+      "patch_bytes": 0,
+      "tests_tampered": false,
+      "prediction_written": false,
+      "error_kind": null,
+      "f2p_mode": "nodeids",
+      "baseline_f2p_rc": 4,
+      "baseline_f2p_failed": true
+    }
+  ],
+  "predictions_write_error": null,
+  "complete": true,
+  "duration_ms": 8279,
+  "sanitized": true,
+  "limits": "local host-venv grader approximation; not official SWE-bench Docker harness; not a leaderboard"
+}

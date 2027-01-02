@@ -21,13 +21,29 @@ API:
   lazy_catalog(tools, text)    -> pinned signatures + other tool names (lazy disclosure)
   build_messages(goal, tools)  -> messages for the model (lazy catalog for large catalogs)
   run(code, tool_names, call)  -> {ok, output, calls:[...], saved_tokens_est}
+
+Code Mode namespace helpers (inside run()):
+  print(...)                     -> human-readable output
+  search_tools(query, k=8)       -> tool signatures (lazy catalogs)
+  call_tools(calls)              -> concurrent Promise.allSettled-style batch.
+    calls: list/tuple of (name, args_dict) pairs or {"name": str, "args": dict} dicts.
+    Returns list in input order; each entry:
+      {"name", "ok", "result", "err", "status": "fulfilled"|"rejected",
+       "value": result if ok else None, "reason": err if failed else None}
+    Invalid/disallowed/over-quota entries are rejected individually; exceptions from
+    a call become rejected entries. Max calls quota MAX_TOOL_CALLS is shared with
+    normal wrapped calls and enforced under a lock; overall timeout marks pending
+    entries rejected with err="timeout" (running threads are daemonized and may
+    still finish side effects after the timeout; Python threads cannot be killed).
 """
 from __future__ import annotations
 
 import ast
+import contextvars
 import json
 import os
 import re
+import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
@@ -300,7 +316,8 @@ def build_messages(goal: str, tools: Sequence[Dict[str, Any]],
             "- ne izmisljaj podatke; ako funkcija vrati gresku, prijavi je\n"
             "- ODGOVORI SAMO PYTHON KODOM. Bez markdown ograda, bez objasnjenja, bez uvodne rijeci.\n"
             "- Koristi TACNE nazive argumenata iz potpisa (npr. fs_read(path='...'), sql(query='...')).\n"
-            "- Ako je rezultat greska ili listing umjesto sadrzaja, pozovi ispravnu funkciju sa ispravnim argumentom.\n\n"
+            "- Ako je rezultat greska ili listing umjesto sadrzaja, pozovi ispravnu funkciju sa ispravnim argumentom.\n"
+            "- Za vise nezavisnih poziva koristi call_tools([('tool', {...}), ...]) (paralelno; rezultati su u istom redoslijedu, provjeri ok/status svakog).\n\n"
             "Dostupne funkcije:\n%s" % (MAX_LINES, MAX_TOOL_CALLS, signatures(tools))
         )
     else:
@@ -319,7 +336,8 @@ def build_messages(goal: str, tools: Sequence[Dict[str, Any]],
             "- ODGOVORI SAMO PYTHON KODOM. Bez markdown ograda, bez objasnjenja, bez uvodne rijeci.\n"
             "- Koristi TACNE nazive argumenata iz potpisa (npr. fs_read(path='...'), sql(query='...')).\n"
             "- Ako je rezultat greska ili listing umjesto sadrzaja, pozovi ispravnu funkciju sa ispravnim argumentom.\n"
-            "- Ako alat nije u pinned listi, pozovi search_tools('upit') da dobijes njegov potpis, pa ga pozovi.\n\n"
+            "- Ako alat nije u pinned listi, pozovi search_tools('upit') da dobijes njegov potpis, pa ga pozovi.\n"
+            "- Za vise nezavisnih poziva koristi call_tools([('tool', {...}), ...]) (paralelno; rezultati su u istom redoslijedu, provjeri ok/status svakog).\n\n"
             "%s" % (MAX_LINES, MAX_TOOL_CALLS, catalog)
         )
     return [{"role": "system", "content": sysmsg},
@@ -335,6 +353,7 @@ def validate(code: str, allowed: Set[str]) -> Tuple[bool, str, List[str]]:
     except SyntaxError as e:
         return False, "sintaksa: %s" % str(e)[:120], []
     used: List[str] = []
+    special = ("print", "search_tools", "call_tools")  # special runtime names, not counted as tool calls
     for node in ast.walk(tree):
         if not isinstance(node, _SAFE_NODES):
             return False, "zabranjen konstrukt: %s" % type(node).__name__, []
@@ -342,10 +361,10 @@ def validate(code: str, allowed: Set[str]) -> Tuple[bool, str, List[str]]:
             f = node.func
             if not isinstance(f, ast.Name):
                 return False, "zabranjen poziv (nije ime funkcije)", []
-            if (f.id not in allowed and f.id not in ("print", "search_tools")
+            if (f.id not in allowed and f.id not in special
                     and f.id not in _SAFE_BUILTINS):
                 return False, "nepoznata funkcija: %s" % f.id, []
-            if f.id not in ("print", "search_tools"):
+            if f.id not in special:
                 used.append(f.id)
     if len(used) > MAX_TOOL_CALLS:
         return False, "vise od %d poziva alata" % MAX_TOOL_CALLS, used
@@ -362,6 +381,11 @@ def run(code: str, allowed: Set[str], call: Callable[[str, Dict[str, Any]], Any]
     calls: List[Dict[str, Any]] = []
     ns: Dict[str, Any] = {}
     _tool_schemas: List[Dict[str, Any]] = []
+    _lock = threading.Lock()
+    _quota = [0]  # shared MAX_TOOL_CALLS counter (wrapped calls + call_tools)
+    _timed_out = [False]
+    t0 = time.time()
+    _deadline = t0 + max(1.0, float(timeout_s))
     try:
         _allowed_lookup = set(allowed or [])
         if tools is not None:
@@ -387,10 +411,33 @@ def run(code: str, allowed: Set[str], call: Callable[[str, Dict[str, Any]], Any]
         except Exception:
             return []
 
+    def _normalize_call(name: str, a: Dict[str, Any]):
+        _nm = str(name)
+        if _nm in ("shell", "bash", "exec", "gamashell"):  # CODE_ALIAS_SHELL_V1: native shell is blocked by policy
+            _cm = a.get("cmd") or a.get("command") or a.get("0") or ""
+            return "run", {"cmd": str(_cm)}
+        return _nm, a
+
+    def _exec_call(_nm: str, a: Dict[str, Any]):
+        _t0c = time.time()
+        r = call(_nm, a)
+        _blk = bool(isinstance(r, dict) and (r.get("blocked") or "policy deny" in str(r.get("err") or "")))
+        _rec = {"name": _nm, "args": a, "ms": round((time.time() - _t0c) * 1000, 1),
+                "blocked": _blk,
+                "ok": bool(isinstance(r, dict) and r.get("ok", True))}
+        with _lock:
+            if not _timed_out[0]:
+                calls.append(_rec)
+        return r if r is not None else {}
+
     def _wrap(name: str):
         def fn(*args, **kwargs):
-            if len(calls) >= MAX_TOOL_CALLS:
-                raise RuntimeError("previse poziva alata")
+            with _lock:
+                if _timed_out[0]:
+                    raise TimeoutError("code mode timeout (%.0fs)" % timeout_s)
+                if _quota[0] >= MAX_TOOL_CALLS:
+                    raise RuntimeError("previse poziva alata")
+                _quota[0] += 1
             a = dict(kwargs)
             try:
                 props = list((kwargs or {}).keys())
@@ -398,25 +445,144 @@ def run(code: str, allowed: Set[str], call: Callable[[str, Dict[str, Any]], Any]
                     a = {str(i): v for i, v in enumerate(args)}
             except Exception:
                 pass
-            _nm = str(name)
-            if _nm in ("shell", "bash", "exec", "gamashell"):  # CODE_ALIAS_SHELL_V1: native shell is blocked by policy
-                _cm = a.get("cmd") or a.get("command") or a.get("0") or ""
-                a = {"cmd": str(_cm)}
-                _nm = "run"
-            t0 = time.time()
-            r = call(_nm, a)
-            _blk = bool(isinstance(r, dict) and (r.get("blocked") or "policy deny" in str(r.get("err") or "")))
-            calls.append({"name": _nm, "args": a, "ms": round((time.time() - t0) * 1000, 1),
-                          "blocked": _blk,
-                          "ok": bool(isinstance(r, dict) and r.get("ok", True))})
-            return r if r is not None else {}
+            _nm, a = _normalize_call(str(name), a)
+            return _exec_call(_nm, a)
         return fn
+
+    def _rejected(name: Any, msg: str) -> Dict[str, Any]:
+        return {"name": str(name or ""), "ok": False, "result": None, "err": str(msg),
+                "status": "rejected", "value": None, "reason": str(msg)}
+
+    def _parse_entry(entry: Any):
+        if isinstance(entry, dict):
+            nm = entry.get("name")
+            a = entry.get("args", {})
+            if a is None:
+                a = {}
+            if not isinstance(nm, str) or not nm.strip():
+                return "", {}, "neispravan unos: name"
+            if not isinstance(a, dict):
+                return "", {}, "neispravan unos: args mora biti dict"
+            return nm.strip(), dict(a), ""
+        if isinstance(entry, (list, tuple)):
+            if len(entry) != 2:
+                return "", {}, "neispravan unos: ocekuje (name, args)"
+            nm, a = entry[0], entry[1]
+            if not isinstance(nm, str) or not nm.strip():
+                return "", {}, "neispravan unos: name"
+            if not isinstance(a, dict):
+                return "", {}, "neispravan unos: args mora biti dict"
+            return nm.strip(), dict(a), ""
+        return "", {}, "neispravan unos"
+
+    def _cm_call_tools(_batch):
+        """Concurrent Promise.allSettled-style batch of tool calls (order preserved)."""
+        try:
+            seq = list(_batch) if isinstance(_batch, (list, tuple)) else None
+        except Exception:
+            seq = None
+        if seq is None:
+            return [_rejected("", "calls mora biti lista parova ili dictova")]
+        entries: List[Dict[str, Any]] = [_rejected("", "nije pokrenuto") for _ in seq]
+        work: List[Tuple[int, str, Dict[str, Any]]] = []
+        for idx, entry in enumerate(seq):
+            nm, a, perr = _parse_entry(entry)
+            if perr:
+                label = nm
+                if not label:
+                    try:
+                        if isinstance(entry, dict) and entry.get("name") is not None:
+                            label = str(entry.get("name"))
+                        elif isinstance(entry, (list, tuple)) and entry:
+                            label = str(entry[0])
+                    except Exception:
+                        label = ""
+                entries[idx] = _rejected(label, perr)
+                continue
+            nn, na = _normalize_call(nm, a)
+            if nm not in _allowed_lookup and nn not in _allowed_lookup:
+                entries[idx] = _rejected(nm, "nedozvoljen alat: %s" % nm)
+                continue
+            with _lock:
+                if _timed_out[0]:
+                    entries[idx] = _rejected(nn, "timeout")
+                    continue
+                if _quota[0] >= MAX_TOOL_CALLS:
+                    entries[idx] = _rejected(nn, "previse poziva alata")
+                    continue
+                _quota[0] += 1
+            work.append((idx, nn, na))
+        if not work:
+            return entries
+        if _deadline - time.time() <= 0:
+            for idx, nn, na in work:
+                entries[idx] = _rejected(nn, "timeout")
+            return entries
+        def _job(nn: str, na: Dict[str, Any]):
+            try:
+                r = _exec_call(nn, na)
+            except Exception as e:
+                return _rejected(nn, "%s: %s" % (type(e).__name__, str(e)[:200]))
+            okb = bool(r.get("ok", True)) if isinstance(r, dict) else True
+            if okb:
+                return {"name": nn, "ok": True, "result": r, "err": "",
+                        "status": "fulfilled", "value": r, "reason": None}
+            er = str(r.get("err") or r.get("error") or r.get("message") or "error") if isinstance(r, dict) else "error"
+            return {"name": nn, "ok": False, "result": r, "err": er,
+                    "status": "rejected", "value": None, "reason": er}
+
+        results: List[Optional[Dict[str, Any]]] = [None] * len(work)
+        done_cond = threading.Condition()
+        remaining = [len(work)]
+
+        def _runner(pos: int, nn: str, na: Dict[str, Any]):
+            try:
+                rr = _job(nn, na)
+            except Exception as e:
+                rr = _rejected(nn, "%s: %s" % (type(e).__name__, str(e)[:200]))
+            with done_cond:
+                results[pos] = rr
+                remaining[0] -= 1
+                done_cond.notify_all()
+
+        for pos, (_orig_idx, nn, na) in enumerate(work):
+            # each worker gets its own context snapshot (permission/profile/decision ContextVars)
+            ctx = contextvars.copy_context()
+            t = threading.Thread(target=ctx.run, args=(_runner, pos, nn, na),
+                                 daemon=True, name="cm-call")
+            t.start()
+        timed_out = False
+        _rem0 = max(0.0, _deadline - time.time())
+        _wait_deadline = _deadline - min(0.25, _rem0 * 0.2)
+        with done_cond:
+            while remaining[0] > 0:
+                rem = _wait_deadline - time.time()
+                if rem <= 0:
+                    timed_out = True
+                    break
+                done_cond.wait(timeout=min(rem, 0.05))
+            if remaining[0] > 0:
+                timed_out = True
+            if timed_out:
+                with _lock:
+                    _timed_out[0] = True
+            # Snapshot under the condition lock: a worker finishing after this
+            # point must not turn a timed-out batch entry into "fulfilled".
+            snapshot_results = list(results)
+        for pos, (orig_idx, nn, na) in enumerate(work):
+            rr = snapshot_results[pos]
+            if isinstance(rr, dict):
+                entries[orig_idx] = rr
+            else:
+                entries[orig_idx] = _rejected(nn, "timeout")
+        return entries
 
     for n in allowed:
         ns[n] = _wrap(n)
     for _bn, _bf in _SAFE_BUILTINS.items():
         ns[_bn] = _bf
     ns["search_tools"] = _cm_search_tools
+    ns["call_tools"] = _cm_call_tools
     _NOISE_K = ("node", "cwd", "cached", "attempts", "verified", "_ts", "ms", "duration_ms")
 
     def _short(v, lim=400):
@@ -486,8 +652,6 @@ def run(code: str, allowed: Set[str], call: Callable[[str, Dict[str, Any]], Any]
 
     ns["print"] = _cm_print
 
-    t0 = time.time()
-    _deadline = t0 + max(1.0, float(timeout_s))
     def _tick(frame=None, event=None, arg=None):
         if time.time() > _deadline:
             raise TimeoutError("code mode timeout (%.0fs)" % timeout_s)
@@ -500,11 +664,16 @@ def run(code: str, allowed: Set[str], call: Callable[[str, Dict[str, Any]], Any]
         finally:
             _sys.settrace(None)
     except Exception as e:
+        with _lock:
+            _timed_out[0] = True
+            snapshot = list(calls)
         return {"ok": False, "err": "%s: %s" % (type(e).__name__, str(e)[:180]),
-                "calls": calls, "output": "\n".join(out_buf)[:4000]}
-    return {"ok": True, "calls": calls, "output": "\n".join(out_buf)[:8000],
+                "calls": snapshot, "output": "\n".join(out_buf)[:4000]}
+    with _lock:
+        snapshot = list(calls)
+    return {"ok": True, "calls": snapshot, "output": "\n".join(out_buf)[:8000],
             "ms": round((time.time() - t0) * 1000, 1),
-            "tools_used": sorted(set(c["name"] for c in calls))}
+            "tools_used": sorted(set(c["name"] for c in snapshot))}
 
 
 def estimate_savings(tools: Sequence[Dict[str, Any]], steps: int) -> Dict[str, Any]:

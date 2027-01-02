@@ -322,11 +322,31 @@ def load_env_specs(path=None):
         mode = spec.get("p2p_mode", "nodeids")
         if mode not in ("nodeids", "files"):
             raise ManifestError("env spec %s p2p_mode must be nodeids or files" % iid)
+        f2p_mode = spec.get("f2p_mode", "nodeids")
+        if f2p_mode not in ("nodeids", "files"):
+            raise ManifestError("env spec %s f2p_mode must be nodeids or files" % iid)
+        baseline_allow_errors = spec.get("baseline_allow_errors", False)
+        if not isinstance(baseline_allow_errors, bool):
+            raise ManifestError("env spec %s baseline_allow_errors must be a bool" % iid)
+        quarantine_reason = spec.get("quarantine_reason")
+        if quarantine_reason is not None and (not isinstance(quarantine_reason, str)
+                                              or not quarantine_reason.strip()):
+            raise ManifestError("env spec %s quarantine_reason must be a non-empty string or null" % iid)
+        baseline_error_markers = spec.get("baseline_error_markers", [])
+        if (not isinstance(baseline_error_markers, list)
+                or any(not isinstance(x, str) or not x.strip() for x in baseline_error_markers)):
+            raise ManifestError("env spec %s baseline_error_markers must be a list of non-empty strings" % iid)
+        if baseline_allow_errors and not baseline_error_markers:
+            raise ManifestError("env spec %s baseline_allow_errors requires non-empty baseline_error_markers" % iid)
         specs[iid] = {
             "python": spec.get("python") or "3.12",
             "install": list(install),
             "env": {str(k): str(v) for k, v in env.items()},
             "p2p_mode": mode,
+            "f2p_mode": f2p_mode,
+            "baseline_allow_errors": baseline_allow_errors,
+            "quarantine_reason": quarantine_reason,
+            "baseline_error_markers": [str(x) for x in baseline_error_markers],
         }
     return specs
 
@@ -369,6 +389,18 @@ def test_patch_paths(test_patch):
     if not isinstance(test_patch, str):
         raise ManifestError("test_patch must be a string")
     return sorted(set(_diff_git_paths(test_patch, strict=True)))
+
+
+def _f2p_targets(instance, spec):
+    """Return pytest targets for FAIL_TO_PASS (nodeids, or files for quirk specs)."""
+    spec = spec or {}
+    if spec.get("f2p_mode", "nodeids") == "files":
+        paths = test_patch_paths(instance.get("test_patch", ""))
+        if paths:
+            return paths
+        f2p_ids = [str(x) for x in (instance.get("FAIL_TO_PASS") or [])]
+        return sorted({x.split("::", 1)[0] for x in f2p_ids if x})
+    return [str(x) for x in (instance.get("FAIL_TO_PASS") or [])]
 
 
 _ENV_SECRET_MARKERS = ("TOKEN", "SECRET", "PASSWORD", "PASSWD", "API_KEY", "APIKEY",
@@ -592,7 +624,8 @@ def run_pytest(venv_python, repo_dir, nodeids, env=None, timeout=120.0):
         rc = 124
     passed, failed, errors = _parse_pytest_output(out or "")
     return {"rc": rc, "passed": passed, "failed": failed, "errors": errors,
-            "timeout": timed_out, "out_tail": (out or "")[-800:]}
+            "timeout": timed_out, "out_tail": (out or "")[-800:],
+            "out_head": (out or "")[:8192]}
 
 
 def _git_reset_clean(repo_dir, base_commit):
@@ -634,6 +667,7 @@ def grade_instance(instance, repo_dir, venv_python, patch_text, spec, test_timeo
     tests_tampered = bool(agent_paths & set(test_paths))
     patch_bytes = len(patch_text.encode("utf-8", "surrogateescape"))
     f2p_ids = [str(x) for x in (instance.get("FAIL_TO_PASS") or [])]
+    f2p_targets = _f2p_targets(instance, spec)
     p2p_ids = [str(x) for x in (instance.get("PASS_TO_PASS") or [])]
     result = {
         "status": "unresolved",
@@ -644,6 +678,7 @@ def grade_instance(instance, repo_dir, venv_python, patch_text, spec, test_timeo
         "p2p_passed": 0,
         "p2p_total": len(p2p_ids),
         "p2p_rc": None,
+        "f2p_mode": spec.get("f2p_mode") or "nodeids",
         "p2p_mode": spec.get("p2p_mode") or "nodeids",
         "tests_tampered": tests_tampered,
         "patch_bytes": patch_bytes,
@@ -665,7 +700,7 @@ def grade_instance(instance, repo_dir, venv_python, patch_text, spec, test_timeo
     merged_env = dict(spec.get("env") or {})
     if env:
         merged_env.update(env)
-    f2p_res = run_pytest(venv_python, repo_dir, f2p_ids, env=merged_env, timeout=test_timeout)
+    f2p_res = run_pytest(venv_python, repo_dir, f2p_targets, env=merged_env, timeout=test_timeout)
     f2p_ok = (not f2p_res["timeout"]) and f2p_res["rc"] == 0 \
         and f2p_res["failed"] == 0 and f2p_res["errors"] == 0 and f2p_res["passed"] > 0
     result["f2p_ok"] = bool(f2p_ok)
@@ -718,6 +753,9 @@ def prepare_instance(instance, root, spec, timeout=300):
         "venv_python": None,
         "baseline_f2p_rc": None,
         "baseline_f2p_failed": False,
+        "f2p_mode": None,
+        "baseline_allow_errors": False,
+        "f2p_targets": [],
         "error": None,
         "error_kind": None,
     }
@@ -725,6 +763,9 @@ def prepare_instance(instance, root, spec, timeout=300):
         info["error"] = "no environment spec configured"
         info["error_kind"] = "env_unconfigured"
         return info
+    info["f2p_mode"] = spec.get("f2p_mode") or "nodeids"
+    info["baseline_allow_errors"] = bool(spec.get("baseline_allow_errors"))
+    info["f2p_targets"] = _f2p_targets(instance, spec)
     root_p = pathlib.Path(root)
     root_p.mkdir(parents=True, exist_ok=True)
     repo_dir = root_p / "repo"
@@ -772,8 +813,8 @@ def prepare_instance(instance, root, spec, timeout=300):
             info["error"] = "baseline test patch apply failed"
             info["error_kind"] = "baseline_patch_failed"
             return info
-        f2p_ids = [str(x) for x in (instance.get("FAIL_TO_PASS") or [])]
-        res = run_pytest(str(venv_python), str(repo_dir), f2p_ids, env=spec_env, timeout=timeout)
+        f2p_targets = _f2p_targets(instance, spec)
+        res = run_pytest(str(venv_python), str(repo_dir), f2p_targets, env=spec_env, timeout=timeout)
         info["baseline_f2p_rc"] = res["rc"]
         if res["timeout"]:
             info["error"] = "baseline FAIL_TO_PASS timed out"
@@ -784,7 +825,19 @@ def prepare_instance(instance, root, spec, timeout=300):
             info["error"] = "baseline FAIL_TO_PASS already passes"
             info["error_kind"] = "invalid_baseline"
             return info
-        if res["rc"] != 1 or res["failed"] < 1 or res["errors"] != 0:
+        genuine_failure = (res["rc"] == 1 and res["failed"] >= 1 and res["errors"] == 0)
+        _markers = [str(x).lower() for x in (spec.get("baseline_error_markers") or []) if str(x).strip()]
+        _outtail = (str(res.get("out_tail") or "") + "\n" + str(res.get("out_head") or "")).lower()
+        _marker_ok = bool(_markers) and any(m in _outtail for m in _markers)
+        genuine_collection_error = (
+            spec.get("baseline_allow_errors") is True
+            and res["rc"] != 0
+            and res["passed"] == 0
+            and res["failed"] == 0
+            and res["errors"] >= 1
+            and _marker_ok
+        )
+        if not (genuine_failure or genuine_collection_error):
             info["baseline_f2p_failed"] = False
             info["error"] = ("baseline is not a genuine test failure (rc=%s passed=%s failed=%s errors=%s)" % (
                 res["rc"], res["passed"], res["failed"], res["errors"]))[:400]
@@ -1118,11 +1171,20 @@ def live_run(manifest_path, specs_path=None, only=None, out_path=None,
                 "tests_tampered": False,
                 "prediction_written": False,
                 "error_kind": None,
+                "f2p_mode": None,
             }
             spec = specs.get(iid)
+            if spec:
+                row["f2p_mode"] = spec.get("f2p_mode") or "nodeids"
             if not spec:
                 row["status"] = "env_unavailable"
                 row["error_kind"] = "env_unconfigured"
+                results.append(row)
+                continue
+            if spec.get("quarantine_reason"):
+                row["status"] = "env_unavailable"
+                row["error_kind"] = "quarantined"
+                row["quarantine_reason"] = spec["quarantine_reason"]
                 results.append(row)
                 continue
             root = base_dir / iid
