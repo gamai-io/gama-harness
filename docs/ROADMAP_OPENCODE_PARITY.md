@@ -47,10 +47,8 @@ research, and a GAMACODE codebase gap audit. This is a plan, not a claim of pari
 ### Wave 1 — quality and speed (1-2 weeks)
 
 1. **Real LSP diagnostics in edit results** — **implemented batch 170** (`gama_core/validation/lsp_post_edit.py`, `gama_lsp_manager.py`, `gama_exec_tool.py`): `didOpen`/`didChange`/`didSave`, timeout-bounded real diagnostics appended to edit result (cap 10, dedupe, compile-line suppression), `diag.lsp` summary, visible degraded fallback. Remaining follow-up: parallel workspace scheduler, crash watchdog/idle eviction, broader server auto-install, remove Serena hard dependency.
-2. **Lazy startup** (`gama_core/boot/lazy.py` + wrapper lazy proxies without changing the frozen
-   `gama_harness.py` wrapper text): target sub-250 ms CLI start and far fewer eager modules.
-3. **Prompt-cache + token telemetry**: stable block order, prefix hash, `cache_read/creation`
-   tracking, cache-hit %, same-provider retry; no silent mid-session model swaps.
+2. **Lazy startup** — **implemented batch 171 (part A)** (`gama_core/boot/lazy.py`, lazy paramiko in `gama_ssh.py`, lazy requests/psutil in `gama_resources.py`, `gama_core.boot` registered in pyproject): import `gama_harness` ~795 ms → ~480–610 ms, modules ~2,981 → ~2,751, paramiko/psutil no longer eager. Remaining: lazy leaf imports / requests_keepalive design to approach sub-250 ms.
+3. **Prompt-cache + token telemetry** — **implemented batch 171 (part B)** (`gama_core/llm/cache_telemetry.py`, usage_add, token_ledger new columns/migrations/metrics, prompt_cache_apply `tl_cache_key`, cache_prefix_reorder in llm cores, `/usage`/`/telemetry`/Prometheus additive fields, `tl_cache_key` cleared per attempt). Remaining: same-provider retry policy and prefix-hash monitoring.
 4. **Compaction + output offloading**: model-family token estimator calibrated against provider
    usage; one structured summary template (Objective/Requirements/Decisions/Work State/Next Move/
    Relevant Files); keep tail verbatim; shrink ladder; reactive retry on context overflow; spill

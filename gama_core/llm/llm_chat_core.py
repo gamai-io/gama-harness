@@ -1,4 +1,5 @@
 """Extracted from gama_harness (_llm_chat_core) into gama_core.llm.llm_chat_core; live harness context resolved at call time."""
+from gama_core.llm.cache_telemetry import optional_cache_fields
 
 
 def _llm_chat_core(harness, messages, tools=None, tool_choice=None, model=None, timeout=65, temperature=None, seed=None):
@@ -179,6 +180,16 @@ def _llm_chat_core(harness, messages, tools=None, tool_choice=None, model=None, 
     # DEAD_STREAM_CACHE_REMOVED_V1 (2026-12-17, Claude triage2): kopiran STREAM_EXACT_CACHE_V1 blok
     # referenced a nonexistent `on_content` and returned cache without sid scope (cross-session leak risk);
     # the real sid-scoped EXACT_CACHE_V1 is above.
+    # CACHE_PREFIX_STABLE_V1: stable provider-cache prefix on the sync path too (no-op without mid system blocks).
+    try:
+        _cpr_fn = getattr(harness, "_cache_prefix_reorder", None)
+        if callable(_cpr_fn):
+            messages = _cpr_fn(messages)
+        else:
+            from gama_core.parsers.cache_prefix_reorder import cache_prefix_reorder as _cpr_core
+            messages = _cpr_core(harness, messages)
+    except Exception:
+        pass
     last = None
     _provs = _provider_list("llm")
     # NO_PROVIDERS_MODEL_V1: node without providers.json (nodec) must accept 'deepseek/<model>'
@@ -368,7 +379,21 @@ def _llm_chat_core(harness, messages, tools=None, tool_choice=None, model=None, 
         if _tools_eff:
             body["tools"] = _tools_eff
             body["tool_choice"] = tool_choice or "auto"
+        try:
+            _lc_clr0 = getattr(harness, "_LLM_CTX", None)
+            if _lc_clr0 is not None and hasattr(_lc_clr0, "tl_cache_key"):
+                _lc_clr0.tl_cache_key = ""
+        except Exception:
+            pass
         body = _prompt_cache_apply(body, base, m, _msgs_eff, _tools_eff)
+        try:
+            _pck_ctx = body.get("prompt_cache_key") if isinstance(body, dict) else None
+            if _pck_ctx:
+                _lc_ctx = getattr(harness, "_LLM_CTX", None)
+                if _lc_ctx is not None:
+                    _lc_ctx.tl_cache_key = str(_pck_ctx)
+        except Exception:
+            pass
         headers = {"Content-Type": "application/json"}
         if key and len(str(key)) >= 8 and str(key).strip().lower() not in ("none", "null", "vertex", "gemini", "ollama", "worker"):  # AUTH_SKIP_PLACEHOLDER_V1
             headers["Authorization"] = "Bearer " + key
@@ -429,6 +454,7 @@ def _llm_chat_core(harness, messages, tools=None, tool_choice=None, model=None, 
                     break
                 r.raise_for_status()
                 _jj = r.json() or {}
+            _res_cache_opt = {}
             if _kind != "openai" and _PA is not None:
                 try:
                     _nmsg, _u_nat, _nat_fin = _PA.parse_response(_kind, _jj)
@@ -436,6 +462,13 @@ def _llm_chat_core(harness, messages, tools=None, tool_choice=None, model=None, 
                     last = "native parse (%s): %s" % (m, str(_pe)[:80])
                     continue
                 _nat_usage = _native_usage_openai(_u_nat)
+                try:
+                    if isinstance(_nat_usage, dict):
+                        _nat_opt = optional_cache_fields(_u_nat if isinstance(_u_nat, dict) else _nat_usage)
+                        if _nat_opt:
+                            _nat_usage = dict(_nat_usage, **_nat_opt)
+                except Exception:
+                    pass
                 try:
                     _usage_add({"usage": _nat_usage, "model": m}, model=m)
                 except Exception:
@@ -447,6 +480,10 @@ def _llm_chat_core(harness, messages, tools=None, tool_choice=None, model=None, 
             else:
                 choices = _jj.get("choices") or []
                 _usage_add(_jj, model=m)
+                try:
+                    _res_cache_opt = optional_cache_fields((_jj or {}).get("usage") or {})
+                except Exception:
+                    _res_cache_opt = {}
                 if not choices:
                     last = "no choices (%s)" % m
                     continue
@@ -470,6 +507,15 @@ def _llm_chat_core(harness, messages, tools=None, tool_choice=None, model=None, 
                         _res["usage"] = _nat_usage
                 except Exception:
                     pass
+            elif _res_cache_opt:
+                try:
+                    _u_res = (_jj or {}).get("usage") or {}
+                    _ru = {"prompt_tokens": int(_u_res.get("prompt_tokens") or 0),
+                           "completion_tokens": int(_u_res.get("completion_tokens") or 0)}
+                    _ru.update(_res_cache_opt)
+                    _res["usage"] = _ru
+                except Exception:
+                    pass
             try:
                 if _ec_key and not _msg.get("tool_calls"):
                     import gama_token_budget as _TB2
@@ -484,10 +530,16 @@ def _llm_chat_core(harness, messages, tools=None, tool_choice=None, model=None, 
                 pass
             if _free_mid:
                 _u = _jj.get("usage") or {}
-                _res.update({"model": m, "free": True,
-                             "usage": {"prompt_tokens": int(_u.get("prompt_tokens") or 0),
-                                       "completion_tokens": int(_u.get("completion_tokens") or 0),
-                                       "cost_usd": 0.0}})
+                _fu = {"prompt_tokens": int(_u.get("prompt_tokens") or 0),
+                       "completion_tokens": int(_u.get("completion_tokens") or 0),
+                       "cost_usd": 0.0}
+                try:
+                    _fu_opt = optional_cache_fields(_u)
+                    if _fu_opt:
+                        _fu.update(_fu_opt)
+                except Exception:
+                    pass
+                _res.update({"model": m, "free": True, "usage": _fu})
             return _res
         except Exception as e:
             _rb = ""

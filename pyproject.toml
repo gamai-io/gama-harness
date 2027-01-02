@@ -763,7 +763,7 @@ py-modules = [
     "gama_file_conflict",
     "gama_helper_client",
 ]
-packages = ["gama_agent", "gama_tools", "gama_dsc", "hooks", "gama_core", "gama_core.parsers", "gama_core.utils", "gama_core.security", "gama_core.integrations", "gama_core.media", "gama_core.runtime", "gama_core.storage", "gama_core.text", "gama_core.validation", "gama_core.fastpath", "gama_core.agent", "gama_core.business", "gama_core.hooks", "gama_core.llm", "gama_core.mcp", "gama_core.memory", "gama_core.plugins", "gama_core.sessions", "gama_core.tools", "gama_core.web"]
+packages = ["gama_agent", "gama_tools", "gama_dsc", "hooks", "gama_core", "gama_core.parsers", "gama_core.utils", "gama_core.security", "gama_core.integrations", "gama_core.media", "gama_core.runtime", "gama_core.storage", "gama_core.text", "gama_core.validation", "gama_core.fastpath", "gama_core.agent", "gama_core.business", "gama_core.hooks", "gama_core.boot", "gama_core.llm", "gama_core.mcp", "gama_core.memory", "gama_core.plugins", "gama_core.sessions", "gama_core.tools", "gama_core.web"]
 
 [tool.setuptools.dynamic]
 version = { file = ["VERSION"] }

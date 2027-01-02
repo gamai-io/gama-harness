@@ -9,6 +9,14 @@ def prompt_cache_apply(harness, body, base, model, messages=None, tools=None):
     try:
         if not isinstance(body, dict):
             return body
+        try:
+            _pck0 = body.get("prompt_cache_key")
+            if _pck0:
+                _lc0 = getattr(h, "_LLM_CTX", None)
+                if _lc0 is not None:
+                    _lc0.tl_cache_key = str(_pck0)
+        except Exception:
+            pass
         if str(os.environ.get("GAMA_PROMPT_CACHE", "1")).strip().lower() in ("0", "false", "off", "no"):
             return body
         _u = str(base or "").strip()
@@ -44,6 +52,15 @@ def prompt_cache_apply(harness, body, base, model, messages=None, tools=None):
             _key = ""
         if _key and (_force or _host in _allow):
             body.setdefault("prompt_cache_key", _key)
+        # CACHE_TELEMETRY_KEY_V1: expose the prompt_cache_key to token_ledger via thread-local.
+        try:
+            _pck = body.get("prompt_cache_key")
+            if _pck:
+                _lc = getattr(h, "_LLM_CTX", None)
+                if _lc is not None:
+                    _lc.tl_cache_key = str(_pck)
+        except Exception:
+            pass
         # Anthropic-style cache_control is opt-in only (changes content shape to blocks).
         if str(os.environ.get("GAMA_ANTHROPIC_CACHE_CONTROL", "0")).strip().lower() in ("1", "true", "on", "yes"):
             _ml = str(model or "").lower()

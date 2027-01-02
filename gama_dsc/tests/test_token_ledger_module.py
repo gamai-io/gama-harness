@@ -376,7 +376,8 @@ def test_wrapper_record_forwards_kwargs(gh, monkeypatch):
     assert seen["h"] is gh
     assert seen["kw"] == dict(sid="s", engine="e", tier="t", route="r", tools_sent=1, schema_bytes=2,
                               prompt_tokens=3, completion_tokens=4, model="m", shortcircuit=1,
-                              cache_hit=1, cache_hit_tokens=5, phase="p")
+                              cache_hit=1, cache_hit_tokens=5, phase="p",
+                              cache_creation_tokens=0, cache_read_tokens=0, cache_key="")
 
 
 def test_wrapper_ctx_and_simple_forwarding(gh, monkeypatch):

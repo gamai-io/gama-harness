@@ -1,14 +1,55 @@
 # -*- coding: utf-8 -*-
 """GAMA SSH module (Windows, Python 3.12) — built-in SSH via paramiko."""
-import base64, json, os, threading, time
+import base64, importlib, json, os, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-try:
-    import paramiko
-    HAVE_PARAMIKO = True
-except Exception:
-    paramiko = None
-    HAVE_PARAMIKO = False
+_PARAMIKO_UNSET = object()
+_paramiko_mod = _PARAMIKO_UNSET
+_paramiko_lock = threading.RLock()
+
+
+def _paramiko():
+    """Lazily import/cache paramiko (module or None). No eager import at module load."""
+    global _paramiko_mod
+    g = globals()
+    if "paramiko" in g:  # explicit override (tests/back-compat: gama_ssh.paramiko = ...)
+        return g["paramiko"]
+    cached = _paramiko_mod
+    if cached is not _PARAMIKO_UNSET and cached is not None:
+        return cached
+    with _paramiko_lock:
+        if "paramiko" in g:
+            return g["paramiko"]
+        cached = _paramiko_mod
+        if cached is not _PARAMIKO_UNSET and cached is not None:
+            return cached
+        if cached is None:
+            # allow sys.modules injection after an earlier failed/blocked attempt
+            injected = sys.modules.get("paramiko")
+            if injected is not None:
+                _paramiko_mod = injected
+                return injected
+        try:
+            mod = importlib.import_module("paramiko")
+        except Exception:
+            mod = None
+        _paramiko_mod = mod
+        return mod
+
+
+def _have_paramiko():
+    g = globals()
+    if "HAVE_PARAMIKO" in g:  # explicit override (tests/back-compat)
+        return bool(g["HAVE_PARAMIKO"])
+    return _paramiko() is not None
+
+
+def __getattr__(name):
+    if name == "paramiko":
+        return _paramiko()
+    if name == "HAVE_PARAMIKO":
+        return _paramiko() is not None
+    raise AttributeError("module %r has no attribute %r" % (__name__, name))
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOSTS_FILE = os.path.join(HERE, "hosts.json")
@@ -119,8 +160,11 @@ class SSHPool(object):
         key = _resolve_key_path(h.get("key"))
         passphrase = os.environ.get("GAMA_SSH_PASSPHRASE") or None
         sock = _make_socks(h["socks"], host, port, timeout=15) if h.get("socks") else None
-        client = paramiko.SSHClient()
-        client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        pm = _paramiko()
+        if pm is None:
+            raise SSHError("paramiko nije instaliran")
+        client = pm.SSHClient()
+        client.set_missing_host_key_policy(pm.AutoAddPolicy())
         try:
             client.load_system_host_keys()
             if self._known_hosts and os.path.exists(self._known_hosts):
@@ -159,7 +203,7 @@ class SSHPool(object):
                     pass
 
     def connect(self, alias, force=False):
-        if not HAVE_PARAMIKO:
+        if not _have_paramiko():
             raise SSHError("paramiko nije instaliran")
         if force:
             self._invalidate(alias)
@@ -215,7 +259,7 @@ class SSHPool(object):
                 pass
 
     def exec(self, alias, command, timeout=30):
-        if not HAVE_PARAMIKO:
+        if not _have_paramiko():
             return {"ok": False, "err": "paramiko nije instaliran"}
         t0 = time.time(); last = None
         for attempt in (0, 1):
@@ -229,7 +273,7 @@ class SSHPool(object):
         return {"ok": False, "err": str(last), "ms": int((time.time() - t0) * 1000)}
 
     def put(self, alias, local, remote, timeout=60):
-        if not HAVE_PARAMIKO:
+        if not _have_paramiko():
             return {"ok": False, "err": "paramiko nije instaliran"}
         try:
             client = self._client(alias)
@@ -244,7 +288,7 @@ class SSHPool(object):
             return {"ok": False, "err": str(e)}
 
     def get(self, alias, remote, local, timeout=60):
-        if not HAVE_PARAMIKO:
+        if not _have_paramiko():
             return {"ok": False, "err": "paramiko nije instaliran"}
         try:
             client = self._client(alias)

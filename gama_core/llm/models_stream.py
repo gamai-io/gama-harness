@@ -1,4 +1,5 @@
 """Extracted from gama_harness (gama_models_stream); live harness context resolved at call time."""
+from gama_core.llm.cache_telemetry import optional_cache_fields
 
 
 def models_map_stream_once(harness, rm, model, messages, tools=None, tool_choice=None, timeout=65,
@@ -41,6 +42,16 @@ def models_map_stream_once(harness, rm, model, messages, tools=None, tool_choice
     _base_m = str(rm.get("base") or "").rstrip("/")
     url = _base_m + "/chat/completions"
     _loc_m = _provider_name_or_base_is_local(_base_m, _prov, _actual)
+    # CACHE_PREFIX_STABLE_V1: stable provider-cache prefix on models_map stream path too.
+    try:
+        _cpr_m = getattr(harness, "_cache_prefix_reorder", None)
+        if callable(_cpr_m):
+            messages = _cpr_m(messages)
+        else:
+            from gama_core.parsers.cache_prefix_reorder import cache_prefix_reorder as _cpr_mc
+            messages = _cpr_mc(harness, messages)
+    except Exception:
+        pass
     _sm_eff, _sm_col = _collapse_system_messages(messages, base=_base_m, name=_prov, model=_actual)
     _tl_m = _local_tools_compact(tools) if (_loc_m and tools) else tools
     if _loc_m:
@@ -61,7 +72,21 @@ def models_map_stream_once(harness, rm, model, messages, tools=None, tool_choice
     if _tl_m:
         body["tools"] = _tl_m
         body["tool_choice"] = tool_choice or "auto"
+    try:
+        _lc_clr2 = getattr(h, "_LLM_CTX", None)
+        if _lc_clr2 is not None and hasattr(_lc_clr2, "tl_cache_key"):
+            _lc_clr2.tl_cache_key = ""
+    except Exception:
+        pass
     body = _prompt_cache_apply(body, _base_m, _actual, _sm_eff, _tl_m)
+    try:
+        _pck_m = body.get("prompt_cache_key") if isinstance(body, dict) else None
+        if _pck_m:
+            _lc_m = getattr(harness, "_LLM_CTX", None)
+            if _lc_m is not None:
+                _lc_m.tl_cache_key = str(_pck_m)
+    except Exception:
+        pass
     headers = {"Content-Type": "application/json"}
     if rm.get("key"):
         headers["Authorization"] = "Bearer " + str(rm.get("key"))
@@ -242,9 +267,16 @@ def models_map_stream_once(harness, rm, model, messages, tools=None, tool_choice
         _cost = float(_cost_usd_for(_actual, _pt, _ct)[0] or 0.0)
     except Exception:
         pass
+    _usage_out = {"prompt_tokens": _pt, "completion_tokens": _ct, "cost_usd": _cost}
+    try:
+        _u_opt = optional_cache_fields(_u)
+        if _u_opt:
+            _usage_out.update(_u_opt)
+    except Exception:
+        pass
     return {"ok": True, "message": msg, "via": _actual, "model": _actual,
             "provider": _prov, "requested": model,
             "finish_reason": (_finish[0] if "_finish" in dir() else ""),
-            "usage": {"prompt_tokens": _pt, "completion_tokens": _ct, "cost_usd": _cost}}
+            "usage": _usage_out}
 
 

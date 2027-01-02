@@ -20,14 +20,17 @@ def data_root(harness, ):
 def tl_db_path(harness, ):
     h = harness
     _TL_DB_PATH = h._TL_DB_PATH
-    _data_root = h._data_root
+    _data_root = getattr(h, "_data_root", None)
     os = h.os
     if _TL_DB_PATH["val"]:
         return _TL_DB_PATH["val"]
     _p = str(os.environ.get("GAMA_TOKEN_LEDGER_DB") or "").strip()
     if not _p:
-        _p = os.path.join(_data_root(),
-                          "_token_ledger.db")
+        if callable(_data_root):
+            _dr = _data_root()
+        else:
+            _dr = (getattr(h, "DATA_DIR", None) or getattr(h, "WORKDIR", None) or "workspace")
+        _p = os.path.join(str(_dr), "_token_ledger.db")
     _TL_DB_PATH["val"] = _p
     return _p
 
@@ -69,13 +72,21 @@ def tl_conn(harness, ):
                 " schema_tokens_est INTEGER, baseline_schema_tokens INTEGER,"
                 " prompt_tokens INTEGER, completion_tokens INTEGER, cache_hit_tokens INTEGER DEFAULT 0,"
                 " phase TEXT, model TEXT,"
-                " shortcircuit INTEGER, cache_hit INTEGER, saved_tokens INTEGER)")
+                " shortcircuit INTEGER, cache_hit INTEGER, saved_tokens INTEGER,"
+                " cache_creation_tokens INTEGER DEFAULT 0, cache_read_tokens INTEGER DEFAULT 0,"
+                " cache_key TEXT DEFAULT '')")
             try:
                 _cols = {r[1] for r in _c.execute("PRAGMA table_info(token_ledger)").fetchall()}
                 if "cache_hit_tokens" not in _cols:
                     _c.execute("ALTER TABLE token_ledger ADD COLUMN cache_hit_tokens INTEGER DEFAULT 0")
                 if "phase" not in _cols:
                     _c.execute("ALTER TABLE token_ledger ADD COLUMN phase TEXT")
+                if "cache_creation_tokens" not in _cols:
+                    _c.execute("ALTER TABLE token_ledger ADD COLUMN cache_creation_tokens INTEGER DEFAULT 0")
+                if "cache_read_tokens" not in _cols:
+                    _c.execute("ALTER TABLE token_ledger ADD COLUMN cache_read_tokens INTEGER DEFAULT 0")
+                if "cache_key" not in _cols:
+                    _c.execute("ALTER TABLE token_ledger ADD COLUMN cache_key TEXT DEFAULT ''")
             except Exception:
                 pass
             _c.execute("CREATE INDEX IF NOT EXISTS idx_tl_ts ON token_ledger(ts)")
@@ -146,7 +157,8 @@ def tl_schema_bytes_of(harness, tools):
 
 def token_ledger_record(harness, sid=None, engine="", tier="", route="", tools_sent=0,
                          schema_bytes=0, prompt_tokens=0, completion_tokens=0,
-                         model="", shortcircuit=0, cache_hit=0, cache_hit_tokens=0, phase=""):
+                         model="", shortcircuit=0, cache_hit=0, cache_hit_tokens=0, phase="",
+                         cache_creation_tokens=0, cache_read_tokens=0, cache_key=""):
     """Write one row to the ledger. Fail-open: SQLite error does not crash the call."""
     h = harness
     _TL_LOCK = h._TL_LOCK
@@ -185,6 +197,9 @@ def token_ledger_record(harness, sid=None, engine="", tier="", route="", tools_s
             "cache_hit_tokens": int(cache_hit_tokens or 0),
             "phase": str(phase or ""),
             "saved_tokens": int(_saved),
+            "cache_creation_tokens": int(cache_creation_tokens or 0),
+            "cache_read_tokens": int(cache_read_tokens or 0),
+            "cache_key": str(cache_key or ""),
         }
         if _TL_MEM_LOCK.acquire(timeout=_tl_timeout("GAMA_TL_MEM_LOCK_S", 0.1)):
             try:
@@ -195,6 +210,8 @@ def token_ledger_record(harness, sid=None, engine="", tier="", route="", tools_s
                 _TL_MEM["schema_tokens"] += int(_schema_tok)
                 _TL_MEM["shortcircuits"] += _sc
                 _TL_MEM["cache_hits"] += int(_row["cache_hit"])
+                _TL_MEM["cache_read_tokens"] = int(_TL_MEM.get("cache_read_tokens") or 0) + int(_row["cache_read_tokens"])
+                _TL_MEM["cache_creation_tokens"] = int(_TL_MEM.get("cache_creation_tokens") or 0) + int(_row["cache_creation_tokens"])
             finally:
                 try:
                     _TL_MEM_LOCK.release()
@@ -207,13 +224,24 @@ def token_ledger_record(harness, sid=None, engine="", tier="", route="", tools_s
                  "schema_tokens_est", "baseline_schema_tokens", "prompt_tokens",
                  "completion_tokens", "model", "shortcircuit", "cache_hit", "cache_hit_tokens",
                  "phase", "saved_tokens")
+        _cols_new = _cols + ("cache_creation_tokens", "cache_read_tokens", "cache_key")
         _sql = "INSERT INTO token_ledger (%s) VALUES (%s)" % (
+            ",".join(_cols_new), ",".join("?" for _ in _cols_new))
+        _sql_legacy = "INSERT INTO token_ledger (%s) VALUES (%s)" % (
             ",".join(_cols), ",".join("?" for _ in _cols))
         # lock zauzet (zaglavljen disk/SQLite), LLM poziv se NE blokira.
         if not _TL_LOCK.acquire(timeout=_tl_timeout("GAMA_TL_LOCK_TIMEOUT_S", 2.0)):
             return _row
         try:
-            _c.execute(_sql, tuple(_row[k] for k in _cols))
+            try:
+                _c.execute(_sql, tuple(_row[k] for k in _cols_new))
+            except Exception:
+                # legacy/fake DB schema without new columns -> insert legacy columns
+                try:
+                    _c.rollback()
+                except Exception:
+                    pass
+                _c.execute(_sql_legacy, tuple(_row[k] for k in _cols))
             _c.commit()
             _TL_STATS_CACHE["ts"] = 0.0
         except Exception:
@@ -304,6 +332,52 @@ def token_ledger_stats(harness, ):
     return _out
 
 
+def token_ledger_cache_totals(harness, ):
+    """Additive cache telemetry totals; fail-open zeros (keeps stats dict shape unchanged)."""
+    h = harness
+    out = {"cache_read_tokens": 0, "cache_creation_tokens": 0,
+           "cache_hit_tokens": 0, "prompt_tokens": 0}
+    try:
+        _mem = getattr(h, "_TL_MEM", None)
+        if isinstance(_mem, dict):
+            out["cache_read_tokens"] = int(_mem.get("cache_read_tokens") or 0)
+            out["cache_creation_tokens"] = int(_mem.get("cache_creation_tokens") or 0)
+    except Exception:
+        pass
+    try:
+        _path_fn = getattr(h, "_tl_db_path", None)
+        _timeout_fn = getattr(h, "_tl_timeout", None)
+        _cwt = getattr(h, "_call_with_timeout", None)
+        _os = getattr(h, "os", None)
+        _p = _path_fn() if callable(_path_fn) else ""
+        if _p and _os is not None and _os.path.exists(_p):
+            def _q():
+                import sqlite3 as _sq
+                _cc = _sq.connect(_p, timeout=0.3)
+                try:
+                    _cc.execute("PRAGMA busy_timeout=300")
+                    return _cc.execute(
+                        "SELECT COALESCE(SUM(cache_read_tokens),0),"
+                        " COALESCE(SUM(cache_creation_tokens),0),"
+                        " COALESCE(SUM(cache_hit_tokens),0),"
+                        " COALESCE(SUM(prompt_tokens),0) FROM token_ledger").fetchone()
+                finally:
+                    try:
+                        _cc.close()
+                    except Exception:
+                        pass
+            _to = _timeout_fn("GAMA_TL_STATS_TIMEOUT_S", 0.4) if callable(_timeout_fn) else 0.4
+            _r = _cwt(_q, _to, default=None) if callable(_cwt) else _q()
+            if _r is not None:
+                out["cache_read_tokens"] = int(_r[0] or 0)
+                out["cache_creation_tokens"] = int(_r[1] or 0)
+                out["cache_hit_tokens"] = int(_r[2] or 0)
+                out["prompt_tokens"] = int(_r[3] or 0)
+    except Exception:
+        pass
+    return out
+
+
 def token_metrics_values(harness, ):
     """All token metrics in one place (for /metrics and /health)."""
     h = harness
@@ -316,6 +390,15 @@ def token_metrics_values(harness, ):
     _completion = int(_s.get("completion_tokens") or 0)
     _den = _saved + _prompt
     _pct = round((float(_saved) * 100.0 / float(_den)), 3) if _den > 0 else 0.0
+    try:
+        _ct = token_ledger_cache_totals(h)
+    except Exception:
+        _ct = {}
+    _cr_tok = int(_s.get("cache_read_tokens") or _ct.get("cache_read_tokens") or 0)
+    _cc_tok = int(_s.get("cache_creation_tokens") or _ct.get("cache_creation_tokens") or 0)
+    _hit_pct_tok = int(_s.get("cache_hit_tokens") or _ct.get("cache_hit_tokens") or _cr_tok or 0)
+    _pt_pct_tok = int(_s.get("prompt_tokens") or _ct.get("prompt_tokens") or 0)
+    _cache_pct = round(100.0 * float(_hit_pct_tok) / float(_pt_pct_tok), 2) if _pt_pct_tok > 0 else 0.0
     _out = {
         "gama_tokens_saved_total": _saved,
         "gama_tokens_prompt_total": _prompt,
@@ -328,6 +411,9 @@ def token_metrics_values(harness, ):
         "gama_cache_hit_tokens_total": int(_s.get("cache_hit_tokens") or 0),
         "gama_cache_hit_rate": (round(float(int(_s.get("cache_hit_tokens") or 0)) / float(_prompt), 4)
                                 if _prompt > 0 else 0.0),
+        "gama_cache_read_tokens_total": _cr_tok,
+        "gama_cache_creation_tokens_total": _cc_tok,
+        "gama_prompt_cache_hit_pct": _cache_pct,
     }
     try:
         _ss = _subagent_spend_snapshot()

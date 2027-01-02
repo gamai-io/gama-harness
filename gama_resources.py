@@ -20,26 +20,72 @@ Hard guarantee: snapshot() NEVER blocks longer than HARD_DEADLINE (default 2s) -
 probes run in parallel (threads) and are collected until the deadline; result is cached for `ttl` seconds.
 No mandatory dependencies: requests is optional, psutil is optional (/proc fallback).
 """
+import importlib
 import os
+import sys
 import time
 import glob
 import json
 import socket
 import threading
 
-try:
-    import requests  # opciono
-except Exception:
-    requests = None
+_OPT_UNSET = object()
+_requests_cache = _OPT_UNSET
+_psutil_cache = _OPT_UNSET
+_OPT_LOCK = threading.RLock()
 
-try:
-    import psutil  # opciono
-    try:
-        psutil.cpu_percent(interval=None)
-    except Exception:
-        pass
-except Exception:
-    psutil = None
+
+def _resolve_optional(attr, cache_key, modname, prime=None):
+    """Lazily import/cache optional dependency. No eager import at module load."""
+    g = globals()
+    if attr in g:  # explicit override (tests/back-compat: gama_resources.requests = ...)
+        return g[attr]
+    cached = g[cache_key]
+    if cached is not _OPT_UNSET:
+        if cached is not None:
+            return cached
+        if sys.modules.get(modname) is None:
+            return None
+    with _OPT_LOCK:
+        if attr in g:
+            return g[attr]
+        cached = g[cache_key]
+        if cached is not _OPT_UNSET and cached is not None:
+            return cached
+        mod = None
+        if cached is None:
+            injected = sys.modules.get(modname)
+            if injected is not None:
+                mod = injected
+        if mod is None:
+            try:
+                mod = importlib.import_module(modname)
+            except Exception:
+                mod = None
+        if mod is not None and prime is not None:
+            try:
+                prime(mod)
+            except Exception:
+                pass
+        g[cache_key] = mod
+        return mod
+
+
+def _requests_mod():
+    return _resolve_optional("requests", "_requests_cache", "requests")
+
+
+def _psutil_mod():
+    return _resolve_optional("psutil", "_psutil_cache", "psutil",
+                             prime=lambda m: m.cpu_percent(interval=None))
+
+
+def __getattr__(name):
+    if name == "requests":
+        return _requests_mod()
+    if name == "psutil":
+        return _psutil_mod()
+    raise AttributeError("module %r has no attribute %r" % (__name__, name))
 
 # --- konfiguracija (env override) ---
 VLLM_URL = os.environ.get("GAMA_VLLM_URL", "http://127.0.0.1:18090").rstrip("/")
@@ -131,13 +177,14 @@ def _metrics():
     ram_pct = None
     ram_free_gb = 0.0
     ram_total_gb = 0.0
-    if psutil is not None:
+    _ps = _psutil_mod()
+    if _ps is not None:
         try:
-            cpu_pct = float(psutil.cpu_percent(interval=None))
+            cpu_pct = float(_ps.cpu_percent(interval=None))
         except Exception:
             cpu_pct = None
         try:
-            vm = psutil.virtual_memory()
+            vm = _ps.virtual_memory()
             ram_pct = float(vm.percent)
             ram_free_gb = float(vm.available) / 1073741824.0
             ram_total_gb = float(vm.total) / 1073741824.0
@@ -170,8 +217,9 @@ def _probe(url):
     """GET url -> (ok, ms). Nikad ne baca; timeout PROBE_TIMEOUT."""
     t0 = time.time()
     try:
-        if requests is not None:
-            r = requests.get(url, timeout=PROBE_TIMEOUT)
+        _rq = _requests_mod()
+        if _rq is not None:
+            r = _rq.get(url, timeout=PROBE_TIMEOUT)
             ok = 200 <= int(r.status_code) < 400
         else:
             import urllib.request

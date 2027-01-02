@@ -796,9 +796,24 @@ class _ExtractedHarnessHandlerMethods:
                 _tls = _token_ledger_stats()
                 _pt = int(_tls.get("prompt_tokens") or 0)
                 _cht = int(_tls.get("cache_hit_tokens") or 0)
+                _tmm = {}
+                try:
+                    _tmf = getattr(h, "_token_metrics_values", None)
+                    if callable(_tmf):
+                        _tmm = _tmf() or {}
+                except Exception:
+                    _tmm = {}
+                _cr_t = int(_tmm.get("gama_cache_read_tokens_total") or 0)
+                _cc_t = int(_tmm.get("gama_cache_creation_tokens_total") or 0)
+                _pct_t = float(_tmm.get("gama_prompt_cache_hit_pct") or 0.0)
+                if not _pct_t and _pt > 0 and _cht > 0:
+                    _pct_t = round(100.0 * float(_cht) / float(_pt), 2)
                 _sm["cache"] = {"prompt_tokens": _pt, "cache_hit_tokens": _cht,
                                 "hit_rate": round(_cht / float(_pt), 4) if _pt > 0 else 0.0,
-                                "cache_hits": int(_tls.get("cache_hits") or 0)}
+                                "cache_hits": int(_tls.get("cache_hits") or 0),
+                                "cache_read_tokens": _cr_t,
+                                "cache_creation_tokens": _cc_t,
+                                "cache_hit_pct": _pct_t}
                 _sm["subagent_spend"] = _subagent_spend_snapshot()
             except Exception:
                 pass
@@ -888,6 +903,10 @@ class _ExtractedHarnessHandlerMethods:
             _u["prompt_tokens"] = int(_ua.get("prompt_tokens") or 0)
             _u["completion_tokens"] = int(_ua.get("completion_tokens") or 0)
             _u["cache_hit_tokens"] = int(_ua.get("cache_hit_tokens") or 0)
+            # CACHE_TELEMETRY_V1: provider prompt-cache token accounting (additive fields)
+            _u["cache_read_tokens"] = int(_ua.get("cache_read_tokens") or 0)
+            _u["cache_creation_tokens"] = int(_ua.get("cache_creation_tokens") or 0)
+            _u["cache_hit_pct"] = float(_ua.get("cache_hit_pct") or 0.0)
             _u["total_tokens"] = _u["prompt_tokens"] + _u["completion_tokens"]
             _u["cost_usd_est"] = _u["cost_usd"]  # legacy ime, sada iz prices.json po pozivu
             _tot = (_u.get("cache_hit", 0) + _u.get("cache_miss", 0)) or 1

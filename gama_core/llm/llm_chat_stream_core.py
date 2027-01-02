@@ -1,4 +1,5 @@
 """Extracted from gama_harness (_llm_chat_stream_core) into gama_core.llm.llm_chat_stream_core; live harness context resolved at call time."""
+from gama_core.llm.cache_telemetry import optional_cache_fields
 
 
 def _llm_chat_stream_core(harness, messages, tools=None, tool_choice=None, model=None, timeout=65, on_content=None, on_reason=None, temperature=None, seed=None):
@@ -164,6 +165,16 @@ def _llm_chat_stream_core(harness, messages, tools=None, tool_choice=None, model
                     return _mmr
             if _mmr is not None and not _mm_transient:
                 return _mmr
+    # CACHE_PREFIX_STABLE_V1: stable provider-cache prefix on the stream path too.
+    try:
+        _cpr_fn2 = getattr(harness, "_cache_prefix_reorder", None)
+        if callable(_cpr_fn2):
+            messages = _cpr_fn2(messages)
+        else:
+            from gama_core.parsers.cache_prefix_reorder import cache_prefix_reorder as _cpr_core2
+            messages = _cpr_core2(harness, messages)
+    except Exception:
+        pass
     _tmo_llm = float(timeout or 65)
     try:
         _idle_s = float(os.environ.get("GAMA_LLM_IDLE_TIMEOUT", str(max(60.0, min(300.0, _tmo_llm)))) or 180.0)
@@ -262,7 +273,21 @@ def _llm_chat_stream_core(harness, messages, tools=None, tool_choice=None, model
         if _tools2_eff:
             body["tools"] = _tools2_eff
             body["tool_choice"] = tool_choice or "auto"
+        try:
+            _lc_clr1 = getattr(harness, "_LLM_CTX", None)
+            if _lc_clr1 is not None and hasattr(_lc_clr1, "tl_cache_key"):
+                _lc_clr1.tl_cache_key = ""
+        except Exception:
+            pass
         body = _prompt_cache_apply(body, base, m, _msgs2_eff, _tools2_eff)
+        try:
+            _pck_ctx2 = body.get("prompt_cache_key") if isinstance(body, dict) else None
+            if _pck_ctx2:
+                _lc_ctx2 = getattr(harness, "_LLM_CTX", None)
+                if _lc_ctx2 is not None:
+                    _lc_ctx2.tl_cache_key = str(_pck_ctx2)
+        except Exception:
+            pass
         headers = {"Content-Type": "application/json"}
         if key:
             headers["Authorization"] = "Bearer " + key
@@ -662,16 +687,29 @@ def _llm_chat_stream_core(harness, messages, tools=None, tool_choice=None, model
                     "finish_reason": (_finish[0] if "_finish" in dir() else "")}
             try:
                 if not _res.get("usage") and isinstance(_stream_usage, dict):
-                    _res["usage"] = _stream_usage
+                    _su_res = dict(_stream_usage)
+                    try:
+                        _su_opt = optional_cache_fields(_stream_usage)
+                        if _su_opt:
+                            _su_res.update(_su_opt)
+                    except Exception:
+                        pass
+                    _res["usage"] = _su_res
                 _cost_track(_res, m)
             except Exception:
                 pass
             if _free_mid:
                 _u = _stream_usage or {}
-                _res.update({"model": m, "free": True,
-                             "usage": {"prompt_tokens": int(_u.get("prompt_tokens") or 0),
-                                       "completion_tokens": int(_u.get("completion_tokens") or 0),
-                                       "cost_usd": 0.0}})
+                _fu2 = {"prompt_tokens": int(_u.get("prompt_tokens") or 0),
+                        "completion_tokens": int(_u.get("completion_tokens") or 0),
+                        "cost_usd": 0.0}
+                try:
+                    _fu2_opt = optional_cache_fields(_u)
+                    if _fu2_opt:
+                        _fu2.update(_fu2_opt)
+                except Exception:
+                    pass
+                _res.update({"model": m, "free": True, "usage": _fu2})
             return _res
         except Exception as e:
             _prov_cooldown(_dk2, exc=e)  # STREAM_DEAD_MARK_V2: timeout/5xx -> cooldown
