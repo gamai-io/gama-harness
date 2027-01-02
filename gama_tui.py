@@ -20,6 +20,7 @@ import re
 import select
 import signal
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -148,6 +149,14 @@ PALETTE_COMMANDS = (
     ("reasoning", "Razmisljanje: prikazi/sakrij", "Ctrl+R"),
     ("diff", "Diff pregled", "d"),
     ("diag", "Dijagnostika / testovi", "F8"),
+    ("plan", "Plan mod (/plan on|off)", "/plan"),
+    ("build", "Build mod (/build)", "/build"),
+    ("plan_show", "Prikazi plan (/plan_show)", "/plan_show"),
+    ("plan_build", "Odobri i build plan (/plan_build)", "/plan_build"),
+    ("plan_reject", "Odbij plan (/plan_reject)", "/plan_reject"),
+    ("search_sessions", "Pretrazi sesije (/search q)", "/search"),
+    ("fork_session", "Fork sesije (/fork)", "/fork"),
+    ("export_session", "Export sesije (/export)", "/export"),
 )
 
 SLASH_COMMANDS = {
@@ -171,6 +180,29 @@ SLASH_COMMANDS = {
     "/reasoning": "reasoning",
     "/diff": "diff",
     "/diag": "diag",
+    "/approvals": "approvals",
+    "/pending": "approvals",
+    "/approve": "approve",
+    "/deny": "deny",
+    "/approve_edit": "approve_edit",
+    "/deny_edit": "deny_edit",
+    "/pending_edit": "pending_edit",
+    "/preview_edit": "pending_edit",
+    "/edit_show": "pending_edit",
+    "/plan": "plan",
+    "/build": "build",
+    "/plan_show": "plan_show",
+    "/plan_build": "plan_build",
+    "/plan_reject": "plan_reject",
+    "/search": "search",
+    "/fork": "fork",
+    "/export": "export",
+    "/rename": "rename",
+    "/import": "import",
+    "/term": "term",
+    "/term/open": "term_open",
+    "/term/input": "term_input",
+    "/term/close": "term_close",
 }
 
 SIDS_FILE = "/tmp/gama_tui_sids.json"
@@ -342,6 +374,12 @@ HELP_LINES = (
     "         /theme <ime> /keybinds /notify on|off",
     "         /tools /reasoning /diff /diag",
     "         /permissions [mode] (ili /perm) - dozvole",
+    "         /approvals (/pending) /approve_edit ID [session|project] /deny_edit ID",
+    "         /pending_edit ID  /approve ID  /deny ID",
+    "         /plan [on|off] /build /plan_show [id] /plan_build [id] /plan_reject [id]",
+    "         /search Q /fork [sid] [at] /export [md|json|html] [path] /rename IME",
+    "         /import FILE /term open|input|close",
+    "Shell:   !cmd (lokalni shell), !! (ponovi zadnju)",
     "Modes:   default plan ask acceptEdits yolo",
     "Teme:    dark light default midnight nord dracula solarized",
     "         gruvbox monokai tokyo catppuccin paper matrix contrast",
@@ -422,6 +460,9 @@ def load_config(path=None):
     cfg["keybinds"] = _clean_keybinds(raw.get("keybinds"))
     if isinstance(raw.get("notify"), bool):
         cfg["notify"] = raw["notify"]
+    am = normalize_agent_mode(raw.get("agent_mode"))
+    if am:
+        cfg["agent_mode"] = am
     return cfg
 
 
@@ -431,6 +472,9 @@ def save_config(cfg, path=None):
     base = {"theme": normalize_theme((cfg or {}).get("theme")) or DEFAULT_THEME,
             "keybinds": _clean_keybinds((cfg or {}).get("keybinds")),
             "notify": bool((cfg or {}).get("notify", DEFAULT_NOTIFY))}
+    am = normalize_agent_mode((cfg or {}).get("agent_mode"))
+    if am:
+        base["agent_mode"] = am
     try:
         os.makedirs(os.path.dirname(p) or ".", exist_ok=True)
         tmp = p + ".tmp"
@@ -526,6 +570,9 @@ def _local_statusline(state):
     fleet = str(st.get("fleet") or "?")
     parts = [model, sid, "ctx " + ctx_s, cost_s, el_s,
              "appr " + appr_s, "fleet " + fleet]
+    am = normalize_agent_mode(st.get("agent_mode"))
+    if am:
+        parts.append("mode " + am.upper())
     pm = str(st.get("permission_mode") or "").strip()
     if pm:
         parts.append("perm " + pm)
@@ -553,6 +600,9 @@ def render_statusline(state, mode="concise"):
             out = None
     if not (isinstance(out, str) and out.strip()):
         out = _local_statusline(st)
+    am = normalize_agent_mode(st.get("agent_mode"))
+    if am and ("mode " + am.upper()) not in out:
+        out = out + " | mode " + am.upper()
     pm = str(st.get("permission_mode") or "").strip()
     if pm and ("perm " + pm) not in out:
         out = out + " | perm " + pm
@@ -646,6 +696,512 @@ def parse_permissions_command(text):
     if canon is None:
         return ("invalid", raw)
     return ("set", canon)
+
+
+# ---- agent mode (plan/build), pending edit / plan / session / shell helpers ----
+def normalize_agent_mode(mode):
+    """Canonical agent mode ('plan'|'build') or None if empty/unknown."""
+    raw = str(mode if mode is not None else "").strip().lower()
+    if not raw:
+        return None
+    if raw in ("plan", "on", "1", "true", "yes", "da", "readonly", "read-only"):
+        return "plan"
+    if raw in ("build", "act", "off", "0", "false", "no", "ne", "edit"):
+        return "build"
+    return None
+
+
+def parse_agent_mode_arg(arg, current="build"):
+    """Parse '/plan [on|off]' arg -> 'plan'|'build'|None (invalid). No arg toggles."""
+    a = str(arg if arg is not None else "").strip().lower()
+    if not a:
+        cur = normalize_agent_mode(current) or "build"
+        return "build" if cur == "plan" else "plan"
+    return normalize_agent_mode(a)
+
+
+def _normalized_http_data(r, default_err="greska"):
+    """Flatten an _http response {ok,status,data} -> {ok,status,err?,...data}."""
+    if not isinstance(r, dict):
+        return {"ok": False, "status": 0, "err": "invalid response"}
+    if not r.get("ok"):
+        st = r.get("status")
+        err = r.get("err")
+        if not err:
+            err = ("HTTP %s" % st) if st else default_err
+        return {"ok": False, "status": st, "err": str(err)[:400]}
+    d = r.get("data")
+    d = dict(d) if isinstance(d, dict) else {}
+    out = dict(d)
+    out["ok"] = bool(d.get("ok", True)) if d.get("ok") is not False else False
+    if "status" in r:
+        out["status"] = r.get("status")
+    if not out["ok"] and not out.get("err"):
+        out["err"] = default_err
+    return out
+
+
+def list_pending_edits(sid="", token="", base=DEFAULT_BASE, timeout=15):
+    """GET /pending_edits?sid=... -> {ok, items, count, status?, err?}."""
+    q = urllib.parse.urlencode({"sid": str(sid or "")})
+    r = _http("GET", "/pending_edits?" + q, token=token, base=base, timeout=timeout)
+    d = r.get("data") if isinstance(r, dict) and isinstance(r.get("data"), dict) else {}
+    items = d.get("items")
+    if not isinstance(items, list):
+        items = []
+    out = {"ok": bool(r.get("ok")) if isinstance(r, dict) else False,
+           "items": items, "count": len(items)}
+    if isinstance(r, dict):
+        out["status"] = r.get("status")
+        if d.get("ok") is False:
+            out["ok"] = False
+        if not out["ok"]:
+            out["err"] = r.get("err") or d.get("err")
+    return out
+
+
+def pending_edit_detail(eid, token="", base=DEFAULT_BASE, timeout=15):
+    """POST /pending_edit {id} -> full diff/cmd detail."""
+    eid_s = str(eid or "").strip()
+    if not eid_s:
+        return {"ok": False, "status": 0, "err": "missing id"}
+    r = _http("POST", "/pending_edit", {"id": eid_s},
+              token=token, base=base, timeout=timeout)
+    return _normalized_http_data(r)
+
+
+def decide_pending_edit(eid, action="allow", sid="", token="", base=DEFAULT_BASE,
+                        timeout=20):
+    """POST /approve_edit; action: allow|deny|session|project|always.
+
+    allow=True with scope "session"/"project" when action requests it.
+    CAS 409 conflicts are normalized to {ok:False, conflict:True, code:409, err}.
+    Command results keep rc/out fields from the server.
+    """
+    eid_s = str(eid or "").strip()
+    if not eid_s:
+        return {"ok": False, "status": 0, "err": "missing id"}
+    act = str(action or "").strip().lower()
+    scope = ""
+    if act in ("allow", "once", "allow_once", "true", "approve"):
+        allow = True
+    elif act == "session":
+        allow = True
+        scope = "session"
+    elif act in ("project", "always", "allow_project"):
+        allow = True
+        scope = "project"
+    elif act in ("deny", "reject", "false"):
+        allow = False
+    else:
+        return {"ok": False, "status": 0, "err": "nepoznata akcija: %s" % act}
+    body = {"id": eid_s, "sid": str(sid or "").strip(), "allow": allow}
+    if scope:
+        body["scope"] = scope
+    r = _http("POST", "/approve_edit", body, token=token, base=base, timeout=timeout)
+    out = _normalized_http_data(r)
+    code = out.get("code")
+    if out.get("status") == 409 or code in (409, "409") or out.get("conflict"):
+        out["ok"] = False
+        out["conflict"] = True
+        out["code"] = 409
+        if not out.get("err"):
+            out["err"] = "file changed after proposal (CAS)"
+    return out
+
+
+# backwards-friendly aliases
+get_pending_edit = pending_edit_detail
+approve_pending_edit = decide_pending_edit
+
+
+def parse_approve_edit_command(text):
+    """Parse '/approve_edit ID [session|project]' / '/deny_edit ID'.
+
+    Returns ('allow', id, scope) | ('deny', id, '') or None.
+    Unknown scope is returned as ('invalid_scope', id, scope).
+    """
+    s = str(text or "").strip()
+    parts = s.split()
+    if len(parts) < 2:
+        return None
+    head = parts[0].lower()
+    if head not in ("/approve_edit", "/deny_edit"):
+        return None
+    eid = parts[1].strip()
+    if not eid:
+        return None
+    if head == "/deny_edit":
+        return ("deny", eid, "")
+    scope_raw = parts[2].strip().lower() if len(parts) > 2 else ""
+    if not scope_raw or scope_raw in ("once", "allow", "once_only"):
+        return ("allow", eid, "")
+    if scope_raw == "session":
+        return ("allow", eid, "session")
+    if scope_raw in ("project", "always", "allow_project"):
+        return ("allow", eid, "project")
+    return ("invalid_scope", eid, scope_raw)
+
+
+def format_pending_edits(items, limit=20):
+    """Render pending edits list for /approvals."""
+    its = [it for it in (items or []) if isinstance(it, dict)]
+    if not its:
+        return "[approvals] nema pending izmjena"
+    out = ["[approvals] pending edits (%d):" % len(its)]
+    for it in its[:limit]:
+        kind = str(it.get("kind") or "edit")
+        target = str(it.get("path") or it.get("cmd") or it.get("label") or "")
+        if kind == "cmd":
+            target = "cmd: " + target
+        out.append("  %s | %s | %s" % (it.get("id"), kind, truncate(_scrub_secrets(target), 120)))
+    out.append("  akcije: /pending_edit ID | /approve_edit ID [session|project] | /deny_edit ID")
+    return "\n".join(out)
+
+
+def pending_edit_preview_lines(data):
+    """Format POST /pending_edit result -> list of lines (diff or cmd)."""
+    if not isinstance(data, dict) or not data.get("ok"):
+        err = data.get("err") if isinstance(data, dict) else "invalid response"
+        return ["[pending_edit] greska (%s)" % _scrub_secrets(err or "greska")]
+    out = ["[pending_edit] %s | kind=%s | %s" % (
+        data.get("id") or "", data.get("kind") or "edit",
+        _scrub_secrets(data.get("path") or data.get("cmd") or ""))]
+    if str(data.get("kind") or "") == "cmd" and data.get("cmd"):
+        out.append("  cmd: " + _scrub_secrets(data.get("cmd")))
+    diff = str(data.get("diff") or "")
+    if diff:
+        out.extend(_scrub_secrets(ln) for ln in diff.splitlines())
+    return out[-400:]
+
+
+def plan_card_lines(plan_id="", plan_path="", plan_text=""):
+    """Plan card lines shown on turn_done / /plan_show."""
+    out = []
+    pid = str(plan_id or "").strip()
+    ppath = str(plan_path or "").strip()
+    out.append("[plan] plan=%s path=%s" % (pid or "-", ppath or "-"))
+    if plan_text:
+        for ln in str(plan_text).splitlines():
+            out.append("  " + _scrub_secrets(ln))
+    out.append("  /plan_show [id] | /plan_build [id] (prebaci u BUILD) | /plan_reject [id]")
+    return out
+
+
+def get_plan(plan_id, token="", base=DEFAULT_BASE, timeout=15):
+    """GET /plan/<id> -> {ok, plan_id, path, plan, status?, err?}."""
+    pid = str(plan_id or "").strip()
+    if not pid:
+        return {"ok": False, "status": 0, "err": "missing plan id"}
+    r = _http("GET", "/plan/" + urllib.parse.quote(pid, safe=""),
+              token=token, base=base, timeout=timeout)
+    return _normalized_http_data(r)
+
+
+def plan_action(action, plan_id, sid, token="", base=DEFAULT_BASE, timeout=20):
+    """POST /plan/<id>/build|reject {sid} -> normalized result."""
+    act = str(action or "").strip().lower()
+    if act not in ("build", "reject", "discard"):
+        return {"ok": False, "status": 0, "err": "nepoznata plan akcija: %s" % act}
+    pid = str(plan_id or "").strip()
+    if not pid:
+        return {"ok": False, "status": 0, "err": "missing plan id"}
+    path = "/plan/%s/%s" % (urllib.parse.quote(pid, safe=""), act)
+    r = _http("POST", path, {"sid": str(sid or "").strip()},
+              token=token, base=base, timeout=timeout)
+    return _normalized_http_data(r)
+
+
+def plan_show(plan_id, token="", base=DEFAULT_BASE, timeout=15):
+    return get_plan(plan_id, token=token, base=base, timeout=timeout)
+
+
+def plan_build(plan_id, sid, token="", base=DEFAULT_BASE, timeout=20):
+    return plan_action("build", plan_id, sid, token=token, base=base, timeout=timeout)
+
+
+def plan_reject(plan_id, sid, token="", base=DEFAULT_BASE, timeout=20):
+    return plan_action("reject", plan_id, sid, token=token, base=base, timeout=timeout)
+
+
+def search_sessions(q, token="", base=DEFAULT_BASE, timeout=15):
+    """GET /sessions/search?q=... -> {ok, items, sessions, count, status?, err?}."""
+    qs = str(q or "").strip()
+    if not qs:
+        return {"ok": False, "items": [], "sessions": [], "count": 0,
+                "status": 0, "err": "upit je obavezan"}
+    path = "/sessions/search?" + urllib.parse.urlencode({"q": qs})
+    r = _http("GET", path, token=token, base=base, timeout=timeout)
+    d = r.get("data") if isinstance(r, dict) and isinstance(r.get("data"), dict) else {}
+    rows = d.get("sessions")
+    if not isinstance(rows, list):
+        rows = d.get("items") if isinstance(d.get("items"), list) else []
+    out = {"ok": bool(r.get("ok")) if isinstance(r, dict) else False,
+           "items": rows, "sessions": rows,
+           "count": len(rows), "q": d.get("q", qs)}
+    if isinstance(r, dict):
+        out["status"] = r.get("status")
+        if not out["ok"]:
+            out["err"] = r.get("err") or d.get("err")
+        elif d.get("ok") is False:
+            out["ok"] = False
+            out["err"] = d.get("err") or "greska"
+    return out
+
+
+def fork_session(sid, at_index=None, new_sid=None, token="", base=DEFAULT_BASE,
+                 timeout=20):
+    """POST /session/fork {sid, at_index?} -> normalized result with new sid."""
+    sid_s = str(sid or "").strip()
+    if not sid_s:
+        return {"ok": False, "status": 0, "err": "sid je obavezan"}
+    body = {"sid": sid_s}
+    if at_index is not None and str(at_index).strip() != "":
+        try:
+            body["at_index"] = int(at_index)
+        except Exception:
+            body["at_index"] = at_index
+    if new_sid:
+        body["new_sid"] = str(new_sid)
+    r = _http("POST", "/session/fork", body, token=token, base=base, timeout=timeout)
+    return _normalized_http_data(r)
+
+
+def export_session(sid, fmt="json", token="", base=DEFAULT_BASE, timeout=30):
+    """GET /session/export?sid=&format= -> raw _http result (data has export)."""
+    sid_s = str(sid or "").strip()
+    if not sid_s:
+        return {"ok": False, "status": 0, "err": "sid je obavezan"}
+    f = str(fmt or "json").strip().lower()
+    if f in ("markdown",):
+        f = "md"
+    if f in ("htm",):
+        f = "html"
+    if f not in ("json", "md", "html"):
+        f = "json"
+    q = urllib.parse.urlencode({"sid": sid_s, "format": f})
+    r = _http("GET", "/session/export?" + q, token=token, base=base, timeout=timeout)
+    return r
+
+
+def export_format_content(data, fmt="json"):
+    """Extract export text from /session/export data (format json|md|html)."""
+    if not isinstance(data, dict):
+        return ""
+    f = str(fmt or "json").strip().lower()
+    if f == "markdown":
+        f = "md"
+    if f == "htm":
+        f = "html"
+    if f == "md":
+        v = data.get("markdown")
+        if v is None:
+            v = data.get("md")
+        if v is None:
+            v = data.get("content", data.get("text", ""))
+        return str(v or "")
+    if f == "html":
+        v = data.get("html")
+        if v is None:
+            v = data.get("content", data.get("text", ""))
+        return str(v or "")
+    if isinstance(data.get("json"), str):
+        return data.get("json")
+    try:
+        return json.dumps(data, ensure_ascii=False, indent=2)
+    except Exception:
+        return str(data)
+
+
+def write_export_file(path, content):
+    """Write export file atomically with mode 0600; return path or ''."""
+    p = os.path.expanduser(str(path or "").strip())
+    if not p:
+        return ""
+    try:
+        d = os.path.dirname(os.path.abspath(p)) or "."
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        try:
+            os.chmod(d, 0o700)
+        except Exception:
+            pass
+        tmp = "%s.tmp.%d.%d" % (p, os.getpid(), int(time.time() * 1000000))
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(str(content))
+        except Exception:
+            try:
+                os.unlink(tmp)
+            except Exception:
+                pass
+            raise
+        try:
+            os.chmod(tmp, 0o600)
+        except Exception:
+            pass
+        os.replace(tmp, p)
+        try:
+            os.chmod(p, 0o600)
+        except Exception:
+            pass
+        return p
+    except Exception:
+        return ""
+
+
+def rename_session(sid, name, token="", base=DEFAULT_BASE, timeout=15):
+    """POST /session/rename {sid, name} -> normalized result."""
+    sid_s = str(sid or "").strip()
+    nm = " ".join(str(name or "").split())
+    if not sid_s:
+        return {"ok": False, "status": 0, "err": "sid je obavezan"}
+    if not nm:
+        return {"ok": False, "status": 0, "err": "ime je obavezno"}
+    r = _http("POST", "/session/rename", {"sid": sid_s, "name": nm[:120]},
+              token=token, base=base, timeout=timeout)
+    return _normalized_http_data(r)
+
+
+def import_session_file(file_path, sid="", token="", base=DEFAULT_BASE, timeout=30):
+    """POST /session/import from local file (JSON export or transcript text)."""
+    p = os.path.expanduser(str(file_path or "").strip())
+    if not p:
+        return {"ok": False, "status": 0, "err": "putanja je obavezna"}
+    try:
+        with open(p, encoding="utf-8", errors="replace") as f:
+            raw = f.read(2_000_000)
+    except Exception as e:
+        return {"ok": False, "status": 0, "err": "ne mogu citati: %s" % str(e)[:160]}
+    body = {"filename": os.path.basename(p)}
+    if sid:
+        body["sid"] = str(sid)
+    obj = None
+    try:
+        obj = json.loads(raw)
+    except Exception:
+        obj = None
+    msgs = None
+    if isinstance(obj, dict):
+        for k in ("session", "messages", "msgs"):
+            if isinstance(obj.get(k), list) and obj.get(k):
+                msgs = obj.get(k)
+                break
+    elif isinstance(obj, list) and obj:
+        msgs = obj
+    if isinstance(msgs, list):
+        body["messages"] = msgs
+        body["format"] = "json"
+    else:
+        body["transcript"] = raw
+        body["format"] = "auto"
+    r = _http("POST", "/session/import", body, token=token, base=base, timeout=timeout)
+    return _normalized_http_data(r)
+
+
+def term_open(sid="", cwd="", cols=120, rows=32, token="", base=DEFAULT_BASE,
+              timeout=15):
+    body = {"sid": str(sid or ""), "cwd": cwd or "", "cols": cols, "rows": rows}
+    r = _http("POST", "/term/open", body, token=token, base=base, timeout=timeout)
+    return _normalized_http_data(r)
+
+
+def term_input(tid, data, token="", base=DEFAULT_BASE, timeout=15):
+    r = _http("POST", "/term/input", {"tid": tid, "data": str(data or "")},
+              token=token, base=base, timeout=timeout)
+    return _normalized_http_data(r)
+
+
+def term_close(tid, token="", base=DEFAULT_BASE, timeout=15):
+    r = _http("POST", "/term/close", {"tid": tid},
+              token=token, base=base, timeout=timeout)
+    return _normalized_http_data(r)
+
+
+# ---- !local shell ----
+def is_shell_input(text):
+    s = str(text if text is not None else "").lstrip()
+    return s.startswith("!")
+
+
+
+
+def _kill_proc_tree(proc):
+    """Kill a spawned shell and its descendants (process group on POSIX)."""
+    if proc is None:
+        return
+    try:
+        if os.name != "nt":
+            import signal as _sig
+            try:
+                os.killpg(os.getpgid(proc.pid), _sig.SIGTERM)
+            except Exception:
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+            try:
+                proc.wait(timeout=0.5)
+                return
+            except Exception:
+                try:
+                    os.killpg(os.getpgid(proc.pid), _sig.SIGKILL)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+                return
+        try:
+            proc.kill()
+        except Exception:
+            pass
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+def resolve_bang_command(text, last_cmd=""):
+    """Resolve '!cmd' / '!!' -> (cmd, err). cmd == '' when err is set."""
+    s = str(text if text is not None else "").lstrip()
+    if not s.startswith("!"):
+        return ("", "nije shell komanda")
+    if s.startswith("!!"):
+        rest = s[2:].strip()
+        last = str(last_cmd or "").strip()
+        if not last:
+            return ("", "nema prethodne shell komande")
+        return ((last + (" " + rest if rest else "")), "")
+    cmd = s[1:].strip()
+    if not cmd:
+        return ("", "prazna shell komanda (npr. !pytest -q)")
+    return (cmd, "")
+
+
+def shell_timeout():
+    """Local shell timeout seconds from GAMA_TUI_SHELL_TIMEOUT / GAMA_SHELL_TIMEOUT."""
+    for k in ("GAMA_TUI_SHELL_TIMEOUT", "GAMA_SHELL_TIMEOUT"):
+        v = os.environ.get(k)
+        if v:
+            try:
+                t = float(v)
+                if t > 0:
+                    return t
+            except Exception:
+                pass
+    return 120.0
+
+
+def format_shell_result(rc, out="", error="", dur_s=None):
+    """Format shell completion line (rc + duration + optional error)."""
+    bits = ["[shell] rc=%s" % rc]
+    if isinstance(dur_s, (int, float)):
+        bits.append("%.2fs" % dur_s)
+    if error:
+        bits.append(str(error)[:300])
+    _ = out
+    return " ".join(bits)
 
 
 _resize_flag = threading.Event()
@@ -3300,15 +3856,118 @@ def list_sessions(token="", base=DEFAULT_BASE):
 
 
 def session_history(sid, token="", base=DEFAULT_BASE):
-    """GET /session?sid=... -> {ok, msgs:[{role,content}], err}."""
+    """GET /session?sid=... -> {ok, msgs:[{role,content}], err, + session meta}."""
     q = urllib.parse.urlencode({"sid": str(sid or "")})
     r = _http("GET", "/session?" + q, token=token, base=base, timeout=15)
     d = r.get("data") if isinstance(r.get("data"), dict) else {}
     msgs = d.get("msgs")
     if not isinstance(msgs, list):
         msgs = []
-    return {"ok": bool(r.get("ok")), "msgs": msgs,
-            "status": r.get("status"), "err": r.get("err")}
+    out = {"ok": bool(r.get("ok")), "msgs": msgs,
+           "status": r.get("status"), "err": r.get("err")}
+    if isinstance(d, dict):
+        for k in ("pending_edits", "active", "live", "name", "model_override",
+                  "worktree", "subagent", "rewind"):
+            if k in d:
+                out[k] = d.get(k)
+    return out
+
+
+def _hist_steps_lines(steps, limit=30):
+    """Render persisted tool steps as tool-card lines (pure, safe)."""
+    out = []
+    if not isinstance(steps, list):
+        return out
+    for st in steps[:limit]:
+        if isinstance(st, str):
+            if st.strip():
+                out.append("✓ " + st.strip()[:120])
+            continue
+        if not isinstance(st, dict):
+            continue
+        name = str(st.get("tool") or st.get("name") or st.get("action") or "tool")
+        ok = st.get("ok")
+        mark = "✓" if ok is True or (ok is None and not st.get("err")) else "✕"
+        bits = [mark, name]
+        ms = st.get("ms")
+        if ms is None:
+            ms = st.get("elapsed_ms")
+        if isinstance(ms, (int, float)) and not isinstance(ms, bool):
+            bits.append(_fmt_tool_ms(ms))
+        prev = st.get("preview") or st.get("cmd") or st.get("path") or st.get("args")
+        if isinstance(prev, dict):
+            try:
+                prev = json.dumps(prev, ensure_ascii=False)
+            except Exception:
+                prev = str(prev)
+        if prev:
+            bits.append(_one_line(str(prev), 120))
+        out.append(" ".join(bits))
+    return out
+
+
+def _receipts_summary_lines(msg):
+    """Summarize persisted receipts/model of one assistant message."""
+    if not isinstance(msg, dict):
+        return []
+    recs = msg.get("receipts")
+    recs = [r for r in recs if isinstance(r, dict)] if isinstance(recs, list) else []
+    model = str(msg.get("model") or "").strip()
+    tokens = 0
+    cost = 0.0
+    has_tok = False
+    has_cost = False
+    for r in recs:
+        if r.get("model"):
+            model = str(r.get("model"))
+        u = r.get("usage") if isinstance(r.get("usage"), dict) else {}
+        for k in ("total_tokens", "tokens"):
+            if isinstance(u.get(k), (int, float)) and not isinstance(u.get(k), bool):
+                tokens += int(u.get(k)); has_tok = True; break
+        else:
+            p = u.get("prompt_tokens", u.get("input_tokens"))
+            c = u.get("completion_tokens", u.get("output_tokens"))
+            if isinstance(p, (int, float)) or isinstance(c, (int, float)):
+                tokens += int(p or 0) + int(c or 0); has_tok = True
+        for k in ("total_tokens", "tokens"):
+            if not u and isinstance(r.get(k), (int, float)) and not isinstance(r.get(k), bool):
+                tokens += int(r.get(k)); has_tok = True; break
+        cc = r.get("cost_usd")
+        if cc is None:
+            cc = u.get("cost_usd") if u.get("cost_usd") is not None else u.get("cost")
+        if isinstance(cc, (int, float)) and not isinstance(cc, bool):
+            cost += float(cc); has_cost = True
+    if not recs and not model:
+        return []
+    bits = []
+    if has_tok:
+        bits.append("tokens=%d" % tokens)
+    if has_cost:
+        bits.append("cost=$%.4f" % cost)
+    if model:
+        bits.append("model=%s" % model)
+    if not bits:
+        bits.append("receipts=%d" % len(recs))
+    return ["[receipts] " + " ".join(bits)]
+
+
+def _live_partial_text(live):
+    """Extract partial text from /session live payload (dict/str)."""
+    if live is None:
+        return ""
+    if isinstance(live, str):
+        return live[:4000]
+    if not isinstance(live, dict):
+        return ""
+    for k in ("text", "say", "partial", "output", "delta", "content"):
+        v = live.get(k)
+        if isinstance(v, str) and v.strip():
+            return v[:4000]
+    tool = live.get("tool") or live.get("name")
+    status = live.get("status") or live.get("phase") or ""
+    if tool or status:
+        return ("tool=%s " % tool if tool else "") + str(status or "")
+    return ""
 
 
 def stop_session(sid, token="", base=DEFAULT_BASE):
@@ -3446,6 +4105,29 @@ class App:
         self.focused = True
         self.approvals_count = 0
         self.permission_mode = ""
+        self.agent_mode = normalize_agent_mode(self.config.get("agent_mode")) or "build"
+        self.pending_edits = []
+        self.pending_preview = None
+        self.preview_open = False
+        self.preview_lines = []
+        self.approvals_open = False
+        self.approvals_idx = 0
+        self.plan_id = ""
+        self.plan_path = ""
+        self._plan_card_key = None
+        self._pending_seen = False
+        self.session_name = ""
+        self.model_override = ""
+        self.live_partial = ""
+        self.shell_busy = False
+        self.last_shell_cmd = ""
+        self.shell_output = []
+        self.shell_rc = None
+        self.shell_proc = None
+        self.term_tid = ""
+        self.last_search_query = ""
+        self.search_hits = []
+        self.last_export_path = ""
         self.ctx_pct = None
         self.cost = None
         self.turn_start = None
@@ -3482,6 +4164,7 @@ class App:
             "approvals": getattr(self, "approvals_count", 0),
             "fleet": getattr(self, "status", ""),
             "permission_mode": getattr(self, "permission_mode", ""),
+            "agent_mode": normalize_agent_mode(getattr(self, "agent_mode", "")) or "build",
         }
 
     def update_statusline(self, approvals=None, ctx_pct=None, cost=None):
@@ -3500,6 +4183,9 @@ class App:
         cfg["theme"] = self.theme
         cfg["keybinds"] = dict(self.keybinds)
         cfg["notify"] = bool(self.notify)
+        am = normalize_agent_mode(getattr(self, "agent_mode", "build"))
+        if am:
+            cfg["agent_mode"] = am
         self.config = cfg
         return save_config(cfg, self._cfg_path)
 
@@ -3614,21 +4300,670 @@ class App:
 
     def _fmt_approvals(self, r):
         if not r.get("ok"):
-            return ("[approvals] lista nije dostupna (%s) - unesi: approve <id> / deny <id>"
-                    % (r.get("err") or r.get("status")))
+            return _scrub_secrets(
+                "[approvals] lista nije dostupna (%s) - unesi: approve <id> / deny <id>"
+                % (r.get("err") or r.get("status")))
         items = r.get("items") or []
         if not items:
             return "[approvals] nema pending zahtjeva"
         out = ["[approvals] pending (max 10):"]
         for it in items[:10]:
-            out.append("  %s | %s | %s" % (it.get("id"), it.get("tool"), it.get("rule") or ""))
+            out.append("  %s | %s | %s" % (
+                it.get("id"), it.get("tool"), _scrub_secrets(it.get("rule") or "")))
         return "\n".join(out)
 
     def _approval_command(self, action, aid):
         act = str(action).lower()
         r = approve_action(act, aid, self.sid, token=self.token, base=self.base)
-        return "[approve] %s %s -> %s" % (act, aid,
-                                          truncate(json.dumps(r, ensure_ascii=False), 800))
+        return _scrub_secrets("[approve] %s %s -> %s" % (
+            act, aid, truncate(json.dumps(r, ensure_ascii=False), 800)))
+
+    # ---- pending edits / approvals UI ----
+    def refresh_pending_edits(self, silent=False):
+        """GET /pending_edits for current sid; update pending list + approvals_count."""
+        try:
+            r = list_pending_edits(getattr(self, "sid", ""),
+                                   token=getattr(self, "token", ""),
+                                   base=getattr(self, "base", DEFAULT_BASE))
+        except Exception as e:
+            r = {"ok": False, "status": 0, "err": str(e)[:300], "items": []}
+        if not isinstance(r, dict):
+            r = {"ok": False, "status": 0, "err": "invalid response", "items": []}
+        if r.get("ok"):
+            items = r.get("items") or []
+            self.pending_edits = items
+            self.approvals_count = len(items)
+            try:
+                self.update_statusline()
+            except Exception:
+                pass
+            return r
+        # legacy server fallback when /pending_edits route is absent
+        if r.get("status") in (404, 405):
+            lr = list_approvals(getattr(self, "token", ""),
+                                getattr(self, "base", DEFAULT_BASE))
+            if lr.get("ok"):
+                items = lr.get("items") or []
+                self.pending_edits = items
+                self.approvals_count = len(items)
+                return {"ok": True, "items": items, "count": len(items),
+                        "legacy": True, "status": lr.get("status")}
+        if not silent:
+            self.add("[approvals] lista nije dostupna (%s)"
+                     % _scrub_secrets(r.get("err") or r.get("status") or "greska"))
+        return r
+
+    def show_approvals(self):
+        """Render pending edits list (or legacy approvals fallback)."""
+        r = self.refresh_pending_edits(silent=True)
+        if not r.get("ok"):
+            # legacy list_approvals shape already tried on 404/405; show error
+            self.add("[approvals] lista nije dostupna (%s)"
+                     % _scrub_secrets(r.get("err") or r.get("status") or "greska"))
+            return r
+        items = r.get("items") or []
+        if r.get("legacy"):
+            self.add(_scrub_secrets(self._fmt_approvals(r)))
+        else:
+            self.add(format_pending_edits(items))
+            self.approvals_open = True
+            self.approvals_idx = 0
+        return r
+
+    def show_pending_edit(self, eid):
+        """POST /pending_edit {id} -> preview full diff/cmd."""
+        r = pending_edit_detail(eid, token=getattr(self, "token", ""),
+                                base=getattr(self, "base", DEFAULT_BASE))
+        if r.get("ok"):
+            self.pending_preview = r
+        lines = pending_edit_preview_lines(r)
+        self.preview_lines = lines
+        self.preview_open = True
+        self.add("\n".join(lines))
+        return r
+
+    def approve_pending_edit(self, eid, action="allow", scope=None):
+        """Apply allow/deny (+session/project scope) to pending edit; render result."""
+        act = str(action or "allow").lower()
+        if scope:
+            act = str(scope).lower()
+        r = decide_pending_edit(eid, act, getattr(self, "sid", ""),
+                                token=getattr(self, "token", ""),
+                                base=getattr(self, "base", DEFAULT_BASE))
+        eid_s = str(eid or "")
+        if r.get("conflict") or r.get("code") == 409 or r.get("status") == 409:
+            self.add("[approve_edit] 409 CAS konflikt: %s"
+                     % _scrub_secrets(r.get("err") or "file changed after proposal"))
+            return r
+        if not r.get("ok"):
+            self.add("[approve_edit] greska (%s)"
+                     % _scrub_secrets(r.get("err") or r.get("status") or "greska"))
+            return r
+        # success -> remove from local pending cache/count
+        items = [it for it in (getattr(self, "pending_edits", None) or [])
+                 if not (isinstance(it, dict) and str(it.get("id")) == eid_s)]
+        self.pending_edits = items
+        self.approvals_count = len(items)
+        try:
+            self.update_statusline()
+        except Exception:
+            pass
+        if r.get("denied"):
+            self.add("[approve_edit] odbijeno %s %s"
+                     % (eid_s, _scrub_secrets(r.get("path") or "")))
+        elif r.get("rc") is not None or r.get("out") is not None or r.get("cmd"):
+            msg = "[approve_edit] cmd id=%s rc=%s" % (eid_s, r.get("rc"))
+            out = _scrub_secrets(str(r.get("out") or ""))
+            if out:
+                msg += "\n" + out[-2000:]
+            self.add(msg)
+        else:
+            self.add("[approve_edit] ok id=%s path=%s bytes=%s scope=%s"
+                     % (eid_s, _scrub_secrets(r.get("path") or ""), r.get("bytes", "-"),
+                        act if act in ("session", "project") else "once"))
+        return r
+
+    # aliases
+    handle_approve_edit = approve_pending_edit
+    decide_pending_edit = approve_pending_edit
+
+    # ---- agent mode (plan/build) + plan actions ----
+    def set_agent_mode(self, mode, persist=True):
+        """Switch agent mode plan/build; persist optional config key."""
+        canon = normalize_agent_mode(mode)
+        if canon is None:
+            self.add("[mode] nepoznat '%s' (koristi /plan on|off ili /build)"
+                     % str(mode or ""))
+            return None
+        self.agent_mode = canon
+        if persist:
+            try:
+                self._persist_config()
+            except Exception:
+                pass
+        try:
+            self.update_statusline()
+        except Exception:
+            pass
+        self._dirty = True
+        self.add("[mode] " + canon.upper())
+        return canon
+
+    def handle_plan_toggle(self, arg=""):
+        cur = getattr(self, "agent_mode", "build")
+        am = parse_agent_mode_arg(arg, cur)
+        if am is None:
+            self.add("[mode] nepoznat '%s' (koristi /plan on|off)" % str(arg or ""))
+            return None
+        return self.set_agent_mode(am)
+
+    def _resolve_plan_id(self, arg=""):
+        s = str(arg or "").strip()
+        if s:
+            return s.split()[0]
+        pid = str(getattr(self, "plan_id", "") or "").strip()
+        if pid:
+            return pid
+        state = getattr(self, "turn_state", None)
+        if isinstance(state, dict):
+            plan = state.get("plan")
+            if isinstance(plan, dict) and str(plan.get("plan_id") or "").strip():
+                return str(plan.get("plan_id")).strip()
+            if str(state.get("plan_id") or "").strip():
+                return str(state.get("plan_id")).strip()
+        return ""
+
+    def show_plan(self, plan_id=""):
+        pid = self._resolve_plan_id(plan_id)
+        if not pid:
+            self.add("[plan] nema plan id (koristi /plan_show <id>)")
+            return None
+        r = get_plan(pid, token=getattr(self, "token", ""),
+                     base=getattr(self, "base", DEFAULT_BASE))
+        if not r.get("ok"):
+            self.add("[plan] greska (%s)" % (r.get("err") or r.get("status") or "greska"))
+            return r
+        self.plan_id = str(r.get("plan_id") or pid)
+        self.plan_path = str(r.get("path") or r.get("plan_path") or "")
+        lines = plan_card_lines(self.plan_id, self.plan_path, r.get("plan") or "")
+        self.add("\n".join(lines))
+        return r
+
+    plan_show = show_plan
+
+    def build_plan(self, plan_id=""):
+        pid = self._resolve_plan_id(plan_id)
+        if not pid:
+            self.add("[plan] nema plan id (koristi /plan_build <id>)")
+            return None
+        r = plan_action("build", pid, getattr(self, "sid", ""),
+                        token=getattr(self, "token", ""),
+                        base=getattr(self, "base", DEFAULT_BASE))
+        if not r.get("ok"):
+            self.add("[plan] build greska (%s)"
+                     % (r.get("err") or r.get("status") or "greska"))
+            return r
+        self.agent_mode = "build"
+        try:
+            self._persist_config()
+        except Exception:
+            pass
+        try:
+            self.update_statusline()
+        except Exception:
+            pass
+        self._dirty = True
+        msg = "[plan] build %s -> mode=build" % (r.get("plan_id") or pid)
+        if r.get("note"):
+            msg += " · " + truncate(str(r.get("note")), 160)
+        self.add(msg)
+        return r
+
+    plan_build = build_plan
+
+    def reject_plan(self, plan_id=""):
+        pid = self._resolve_plan_id(plan_id)
+        if not pid:
+            self.add("[plan] nema plan id (koristi /plan_reject <id>)")
+            return None
+        r = plan_action("reject", pid, getattr(self, "sid", ""),
+                        token=getattr(self, "token", ""),
+                        base=getattr(self, "base", DEFAULT_BASE))
+        if not r.get("ok"):
+            self.add("[plan] reject greska (%s)"
+                     % (r.get("err") or r.get("status") or "greska"))
+            return r
+        mode = normalize_agent_mode(r.get("mode")) or "plan"
+        self.agent_mode = mode
+        try:
+            self._persist_config()
+        except Exception:
+            pass
+        try:
+            self.update_statusline()
+        except Exception:
+            pass
+        self._dirty = True
+        self.add("[plan] reject %s -> mode=%s" % (r.get("plan_id") or pid, mode))
+        return r
+
+    plan_reject = reject_plan
+
+    # ---- sessions parity ----
+    def _persist_sid_safe(self):
+        try:
+            fn = getattr(self, "_persist_sid", None)
+            if callable(fn):
+                fn()
+        except Exception:
+            pass
+
+    def search_sessions_cmd(self, query):
+        q = str(query or "").strip()
+        if not q:
+            self.add("[search] upit je obavezan (npr. /search foo)")
+            return None
+        r = search_sessions(q, token=getattr(self, "token", ""),
+                            base=getattr(self, "base", DEFAULT_BASE))
+        if not r.get("ok"):
+            self.add("[search] greska (%s)" % (r.get("err") or r.get("status") or "greska"))
+            return r
+        items = r.get("items") or []
+        self.last_search_query = q
+        self.search_hits = items
+        out = ["[search] %d hitova za '%s':" % (len(items), q)]
+        for it in items[:30]:
+            if not isinstance(it, dict):
+                continue
+            label = it.get("name") or it.get("title") or it.get("last") or ""
+            out.append("  %s | %s" % (it.get("sid"), truncate(str(label), 80)))
+        if not items:
+            out = ["[search] nema hitova za '%s'" % q]
+        self.add("\n".join(out))
+        if items:
+            self.sessions = items
+            self.sessions_idx = 0
+            self.sessions_open = True
+        return r
+
+    def fork_session_cmd(self, arg=""):
+        parts = str(arg or "").strip().split()
+        sid = parts[0] if parts else str(getattr(self, "sid", "") or "")
+        at_index = None
+        if len(parts) > 1:
+            try:
+                at_index = int(parts[1])
+            except Exception:
+                self.add("[fork] at_index mora biti broj: %s" % parts[1])
+                return None
+        r = fork_session(sid, at_index=at_index,
+                         token=getattr(self, "token", ""),
+                         base=getattr(self, "base", DEFAULT_BASE))
+        if not r.get("ok"):
+            self.add("[fork] greska (%s)" % (r.get("err") or r.get("status") or "greska"))
+            return r
+        new_sid = str(r.get("sid") or r.get("new_sid") or "").strip()
+        if not new_sid:
+            self.add("[fork] greska (nema novog sid-a)")
+            return r
+        old = str(getattr(self, "sid", "") or "")
+        self.sid = new_sid
+        self.stream_text = ""
+        self.scroll = 0
+        self._turn_live = False
+        self._committed_turn_id = None
+        self._persist_sid_safe()
+        n = r.get("count", r.get("messages", 0))
+        self.add("[fork] %s -> %s (%s poruka)" % (old, new_sid, n))
+        try:
+            self.update_statusline()
+        except Exception:
+            pass
+        return r
+
+    def export_session_cmd(self, arg=""):
+        parts = str(arg or "").strip().split()
+        fmt = "json"
+        path = ""
+        if parts and parts[0].lower() in ("md", "markdown", "json", "html", "htm"):
+            rawf = parts[0].lower()
+            fmt = "md" if rawf in ("md", "markdown") else ("html" if rawf in ("html", "htm") else "json")
+            path = " ".join(parts[1:]).strip()
+        elif parts:
+            path = " ".join(parts).strip()
+        sid = str(getattr(self, "sid", "") or "")
+        r = export_session(sid, fmt, token=getattr(self, "token", ""),
+                           base=getattr(self, "base", DEFAULT_BASE))
+        if not isinstance(r, dict) or not r.get("ok"):
+            err = r.get("err") if isinstance(r, dict) else "invalid response"
+            st = r.get("status") if isinstance(r, dict) else 0
+            self.add("[export] greska (%s)" % (err or ("HTTP %s" % st if st else "greska")))
+            return None
+        data = r.get("data") if isinstance(r.get("data"), dict) else {}
+        if data.get("ok") is False:
+            self.add("[export] greska (%s)" % (data.get("err") or "greska"))
+            return None
+        content = export_format_content(data, fmt)
+        if not path:
+            safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", sid)[:120] or "session"
+            path = os.path.join(state_dir(), "exports", "%s.%s" % (safe, fmt))
+        out_path = write_export_file(path, content)
+        if not out_path:
+            self.add("[export] greska (ne mogu pisati %s)" % path)
+            return None
+        self.last_export_path = out_path
+        self.add("[export] %s (%d bytes)" % (out_path, len(str(content).encode("utf-8"))))
+        return out_path
+
+    def rename_session_cmd(self, name):
+        nm = str(name or "").strip()
+        if not nm:
+            self.add("[rename] ime je obavezno (npr. /rename Moj zadatak)")
+            return None
+        r = rename_session(getattr(self, "sid", ""), nm,
+                           token=getattr(self, "token", ""),
+                           base=getattr(self, "base", DEFAULT_BASE))
+        if not r.get("ok"):
+            self.add("[rename] greska (%s)" % (r.get("err") or r.get("status") or "greska"))
+            return r
+        self.session_name = str(r.get("name") or nm)
+        self.add("[rename] %s" % self.session_name)
+        return r
+
+    def import_session_cmd(self, file_path):
+        p = str(file_path or "").strip()
+        if not p:
+            self.add("[import] putanja je obavezna (npr. /import sesija.json)")
+            return None
+        r = import_session_file(p, sid="", token=getattr(self, "token", ""),
+                                base=getattr(self, "base", DEFAULT_BASE))
+        if not r.get("ok"):
+            self.add("[import] greska (%s)" % (r.get("err") or r.get("status") or "greska"))
+            return r
+        new_sid = str(r.get("sid") or "").strip()
+        if new_sid:
+            self.sid = new_sid
+            self.stream_text = ""
+            self.scroll = 0
+            self._turn_live = False
+            self._committed_turn_id = None
+            self._persist_sid_safe()
+        cnt = r.get("count", r.get("messages", ""))
+        self.add("[import] %s -> %s%s" % (p, new_sid or "-",
+                                          (" (%s poruka)" % cnt) if cnt != "" else ""))
+        try:
+            self.update_statusline()
+        except Exception:
+            pass
+        return r
+
+    # ---- optional remote PTY (/term) ----
+    def handle_term_command(self, name, arg=""):
+        sub = str(name or "").strip().lower()
+        rest = str(arg or "").strip()
+        if sub in ("term", "term_open"):
+            if sub == "term":
+                parts = rest.split(None, 1)
+                sub2 = parts[0].lower() if parts else "open"
+                rest = parts[1].strip() if len(parts) > 1 else ""
+                if sub2 in ("open", "input", "close", "send"):
+                    sub = "term_" + ("input" if sub2 == "send" else sub2)
+                else:
+                    self.add("[term] nepoznata akcija '%s' (open|input|close)" % sub2)
+                    return None
+        if sub == "term_open":
+            r = term_open(getattr(self, "sid", ""), cwd=os.getcwd(),
+                          token=getattr(self, "token", ""),
+                          base=getattr(self, "base", DEFAULT_BASE))
+            if not r.get("ok"):
+                err = r.get("err") or r.get("status") or "greska"
+                prefix = "403 " if (r.get("status") == 403 or "403" in str(err)) else ""
+                self.add("[term] %s%s" % (prefix, err))
+                return r
+            tid = str(r.get("tid") or r.get("id") or "").strip()
+            self.term_tid = tid
+            self.add("[term] otvoren tid=%s" % (tid or "-"))
+            return r
+        if sub == "term_input":
+            tid = str(getattr(self, "term_tid", "") or "").strip()
+            if not tid:
+                self.add("[term] nema otvorenog terminala (/term open)")
+                return None
+            data = rest if rest.endswith("\n") else (rest + "\n" if rest else "\n")
+            r = term_input(tid, data, token=getattr(self, "token", ""),
+                           base=getattr(self, "base", DEFAULT_BASE))
+            if not r.get("ok"):
+                err = r.get("err") or r.get("status") or "greska"
+                prefix = "403 " if (r.get("status") == 403 or "403" in str(err)) else ""
+                self.add("[term] %s%s" % (prefix, err))
+            return r
+        if sub == "term_close":
+            tid = str(getattr(self, "term_tid", "") or "").strip()
+            if not tid:
+                self.add("[term] nema otvorenog terminala (/term open)")
+                return None
+            r = term_close(tid, token=getattr(self, "token", ""),
+                           base=getattr(self, "base", DEFAULT_BASE))
+            self.term_tid = ""
+            if not r.get("ok"):
+                err = r.get("err") or r.get("status") or "greska"
+                self.add("[term] greska (%s)" % err)
+            else:
+                self.add("[term] zatvoren %s" % tid)
+            return r
+        return None
+
+    # ---- !cmd local shell (worker thread, streams lines to queue) ----
+    def _last_shell_from_history(self):
+        hist = getattr(self, "history", None)
+        if not isinstance(hist, list):
+            return ""
+        for ent in reversed(hist):
+            s = str(ent or "").strip()
+            if s.startswith("!") and not s.startswith("!!") and len(s) > 1:
+                return s[1:].strip()
+        return ""
+
+    def _queue_put(self, kind, val):
+        q = getattr(self, "q", None)
+        if q is not None:
+            try:
+                q.put((kind, val))
+            except Exception:
+                pass
+
+    def handle_shell_input(self, text):
+        """Handle '!cmd' / '!!'; starts worker thread (does not touch AI busy)."""
+        last = getattr(self, "last_shell_cmd", "") or self._last_shell_from_history()
+        cmd, err = resolve_bang_command(text, last)
+        if err:
+            self.add("[shell] " + err)
+            return False
+        return self.start_shell_command(cmd)
+
+    def start_shell_command(self, cmd):
+        cmd = str(cmd or "").strip()
+        if not cmd:
+            self.add("[shell] prazna shell komanda")
+            return False
+        if bool(getattr(self, "shell_busy", False)):
+            self.add("[shell] vec se izvrsava: %s"
+                     % truncate(_scrub_secrets(getattr(self, "last_shell_cmd", "")), 80))
+            return False
+        self.shell_busy = True
+        self.last_shell_cmd = cmd
+        self.shell_output = []
+        self.shell_rc = None
+        self.add("[shell] $ " + _scrub_secrets(cmd))
+        threading.Thread(target=self._shell_worker, args=(cmd,), daemon=True).start()
+        return True
+
+    def _shell_worker(self, cmd):
+        t0 = time.time()
+        timeout = shell_timeout()
+        rc = None
+        err = ""
+        lines = []
+        proc = None
+        try:
+            _popen_kw = {}
+            if os.name != "nt":
+                _popen_kw["start_new_session"] = True
+            proc = subprocess.Popen(
+                cmd, shell=True, cwd=os.getcwd(),
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, bufsize=1, errors="replace", **_popen_kw)
+            self.shell_proc = proc
+            deadline = t0 + timeout
+            stream = proc.stdout
+
+            def _emit(ln):
+                s = str(ln).rstrip("\r\n")
+                lines.append(s)
+                try:
+                    self.shell_output.append(s)
+                except Exception:
+                    pass
+                self._queue_put("shell_line", s)
+
+            if stream is not None:
+                if os.name != "nt" and hasattr(select, "select"):
+                    while True:
+                        if time.time() > deadline:
+                            err = "timeout nakon %.0fs" % timeout
+                            _kill_proc_tree(proc)
+                            break
+                        try:
+                            ready, _, _ = select.select([stream], [], [], 0.1)
+                        except Exception:
+                            ready = [stream]
+                        if ready:
+                            line = stream.readline()
+                            if not line:
+                                break
+                            _emit(line)
+                        elif proc.poll() is not None:
+                            try:
+                                rest = stream.read() or ""
+                            except Exception:
+                                rest = ""
+                            for ln in rest.splitlines():
+                                _emit(ln)
+                            break
+                else:
+                    for line in stream:
+                        if time.time() > deadline:
+                            err = "timeout nakon %.0fs" % timeout
+                            _kill_proc_tree(proc)
+                            break
+                        _emit(line)
+            try:
+                rem = max(0.1, deadline - time.time())
+                rc = proc.wait(timeout=rem)
+            except subprocess.TimeoutExpired:
+                if not err:
+                    err = "timeout nakon %.0fs" % timeout
+                _kill_proc_tree(proc)
+                try:
+                    rc = proc.wait(timeout=2)
+                except Exception:
+                    rc = None
+            except Exception:
+                try:
+                    rc = proc.poll()
+                except Exception:
+                    rc = None
+        except Exception as e:
+            err = "greska: %s" % str(e)[:300]
+        finally:
+            try:
+                if proc is not None and proc.stdout is not None:
+                    proc.stdout.close()
+            except Exception:
+                pass
+            self.shell_proc = None
+            self.shell_rc = rc
+            self.shell_busy = False
+            dur = time.time() - t0
+            self._queue_put("shell_done", {
+                "cmd": cmd, "rc": rc, "error": err, "dur_s": dur,
+                "out": "\n".join(lines[-2000:]),
+            })
+
+    def run_shell_sync(self, cmd, timeout=None):
+        """Synchronous local shell helper (tests/headless) -> {ok,rc,out,error}."""
+        cmd = str(cmd or "").strip()
+        if not cmd:
+            return {"ok": False, "rc": None, "out": "", "error": "prazna komanda"}
+        to = shell_timeout() if timeout is None else timeout
+        try:
+            _pkw = {}
+            if os.name != "nt":
+                _pkw["start_new_session"] = True
+            p = subprocess.Popen(
+                cmd, shell=True, cwd=os.getcwd(),
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, errors="replace", **_pkw)
+            try:
+                out, _ = p.communicate(timeout=to)
+                rc = p.returncode
+                err = ""
+            except subprocess.TimeoutExpired:
+                _kill_proc_tree(p)
+                try:
+                    out, _ = p.communicate(timeout=2)
+                except Exception:
+                    out = ""
+                rc = None
+                err = "timeout nakon %.0fs" % to
+            out = str(out or "")
+            self.shell_output = out.splitlines()
+            self.shell_rc = rc
+            self.last_shell_cmd = cmd
+            return {"ok": rc == 0 and not err, "rc": rc, "out": out, "error": err}
+        except Exception as e:
+            return {"ok": False, "rc": None, "out": "", "error": str(e)[:300]}
+
+    def handle_input(self, text):
+        """Dispatch one entered input line (shell/slash/approval/AI) — testable."""
+        raw = str(text or "").strip()
+        if not raw:
+            return False
+        self.add("> " + (_scrub_secrets(raw) if is_shell_input(raw) else raw), kind="user")
+        try:
+            self.history = append_history(getattr(self, "history", []), raw, HISTORY_MAX)
+            _save_history(raw)
+            self.hist_idx = len(self.history)
+            self.hist_draft = ""
+        except Exception:
+            pass
+        if is_shell_input(raw):
+            return self.handle_shell_input(raw)
+        try:
+            if self.handle_slash(raw):
+                return True
+        except Exception as e:
+            self.add("[greska] %s" % str(e)[:300])
+            return True
+        _cmd = _parse_approval_command(raw)
+        if _cmd is not None:
+            self.add(self._approval_command(_cmd[0], _cmd[1]))
+            return True
+        if not bool(getattr(self, "busy", False)):
+            self.busy = True
+            self.turn_start = time.time()
+            self.turn_state = new_turn_state()
+            self._turn_live = True
+            self._committed_turn_id = None
+            self.reasoning_expanded = False
+            self.expanded_tools = set()
+            self._turn_seen = set()
+            self._last_stream_error = ""
+            self._pending_seen = False
+            self.stream_text = ""
+            self._dirty = True
+            threading.Thread(target=self.worker, args=(raw,), daemon=True).start()
+        return True
 
     # ---- tema ----
     def toggle_theme(self):
@@ -3818,7 +5153,11 @@ class App:
         return self.toggle_diag()
 
     def restore_session(self, sid):
-        """Set sid and return log: server GET /session, otherwise local /tmp index."""
+        """Set sid and return log: server GET /session, otherwise local index.
+
+        Enriched parity resume: reasoning collapsed, tool steps, receipts summary,
+        pending_edits count, active/live partial, name and model_override.
+        """
         sid = str(sid or "").strip()
         if not sid:
             return False
@@ -3827,29 +5166,97 @@ class App:
         self.scroll = 0
         self._turn_live = False
         self._committed_turn_id = None
-        h = session_history(sid, token=self.token, base=self.base)
+        self.live_partial = ""
+        h = session_history(sid, token=getattr(self, "token", ""),
+                            base=getattr(self, "base", DEFAULT_BASE))
+        if not isinstance(h, dict):
+            h = {}
         msgs = h.get("msgs") or []
+        meta_lines = []
+        # reset per-session pending cache before applying this session's data
+        self.approvals_count = 0
+        self.pending_edits = []
+        # pending edits count (server may return int or list of items)
+        if "pending_edits" in h:
+            _pe = h.get("pending_edits")
+            if isinstance(_pe, list):
+                self.pending_edits = list(_pe)
+                pend = len(_pe)
+            elif isinstance(_pe, dict):
+                _pei = _pe.get("items")
+                if isinstance(_pei, list):
+                    self.pending_edits = list(_pei)
+                    pend = len(_pei)
+                else:
+                    try:
+                        pend = int(_pe.get("count") or 0)
+                    except Exception:
+                        pend = 0
+            else:
+                try:
+                    pend = int(_pe or 0)
+                except Exception:
+                    pend = 0
+            self.approvals_count = pend
+            if pend > 0:
+                meta_lines.append("[sesija] pending_edits: %d" % pend)
+        # name / model_override
+        if h.get("name"):
+            self.session_name = str(h.get("name"))
+            meta_lines.append("[sesija] name: " + self.session_name)
+        if h.get("model_override"):
+            self.model_override = str(h.get("model_override"))
+            meta_lines.append("[sesija] model_override: " + self.model_override)
+        # active / live partial
+        live_txt = _live_partial_text(h.get("live"))
+        if live_txt:
+            self.live_partial = live_txt
+            meta_lines.append("[live] " + truncate(live_txt, 2000))
+        elif h.get("active"):
+            meta_lines.append("[sesija] aktivna (live)")
         if msgs:
             old_lines = []
             new_blocks = []
             for m in msgs:
-                content = str((m or {}).get("content") or "")
-                if not content:
+                if not isinstance(m, dict):
                     continue
-                role = str((m or {}).get("role") or "")
+                content = str(m.get("content") or "")
+                role = str(m.get("role") or "")
                 kind = "user" if role == "user" else "assistant"
-                text = ("> " if role == "user" else "") + content
-                old_lines.extend(text.splitlines() or [""])
-                new_blocks.append({"kind": kind, "text": text})
+                if role != "user":
+                    reasoning = str(m.get("reasoning") or "")
+                    if reasoning.strip():
+                        nlines = len(reasoning.splitlines() or [reasoning])
+                        rtext = "▸ Thinking… (%d lines)" % nlines
+                        old_lines.append(rtext)
+                        new_blocks.append({"kind": "reasoning", "text": rtext})
+                    for sl in _hist_steps_lines(m.get("steps")):
+                        old_lines.append(sl)
+                        new_blocks.append({"kind": "tool", "text": sl})
+                if content:
+                    text = ("> " if role == "user" else "") + content
+                    old_lines.extend(text.splitlines() or [""])
+                    new_blocks.append({"kind": kind, "text": text})
+                for rl in _receipts_summary_lines(m):
+                    old_lines.append(rl)
+                    new_blocks.append({"kind": "dim", "text": rl})
             self.lines = old_lines
             self.blocks = new_blocks
+            if meta_lines:
+                self.add("\n".join(meta_lines))
             self.add("[sesija] ucitana " + sid)
         else:
             log = local_sid_log(sid)
             self.lines = list(log) if log else []
             self.blocks = [{"kind": "text", "text": ln} for ln in (log or [])]
+            if meta_lines:
+                self.add("\n".join(meta_lines))
             self.add("[sesija] " + sid + (" (lokalni log)" if log else ""))
-        self._persist_sid()
+        self._persist_sid_safe()
+        try:
+            self.update_statusline()
+        except Exception:
+            pass
         return True
 
     def select_session(self):
@@ -3927,8 +5334,48 @@ class App:
                      % (arg, ", ".join(PERMISSION_MODES)))
         return True
 
+    _NETWORK_SLASH_CMDS = frozenset((
+        "approvals", "approve_edit", "deny_edit", "pending_edit", "approve", "deny",
+        "plan_show", "plan_build", "plan_reject", "search", "fork", "export",
+        "rename", "import", "term", "term_open", "term_input", "term_close",
+        "status", "stop", "undo", "permissions",
+    ))
+
     def handle_slash(self, text):
-        """Execute slash command; return True if recognized and handled."""
+        """Execute slash command; network commands run off the UI thread in curses."""
+        parsed = parse_slash_command(text)
+        if parsed is None:
+            return False
+        name, _arg = parsed
+        # Keep synchronous behavior for headless tests/App.__new__ (no stdscr).
+        if (getattr(self, "stdscr", None) is not None and name in self._NETWORK_SLASH_CMDS
+                and not getattr(self, "_in_async_slash", False)):
+            if getattr(self, "_async_slash_busy", False):
+                self.add("[async] prethodna mrežna komanda se izvršava...")
+                return True
+            self._async_slash_busy = True
+            self._dirty = True
+
+            def _worker_slash(_t=text):
+                try:
+                    self._in_async_slash = True
+                    self._handle_slash_impl(_t)
+                except Exception as _we:
+                    try:
+                        self.add("[async] greska: %s" % _scrub_secrets(str(_we)[:160]))
+                    except Exception:
+                        pass
+                finally:
+                    self._in_async_slash = False
+                    self._async_slash_busy = False
+                    self._dirty = True
+
+            threading.Thread(target=_worker_slash, daemon=True).start()
+            return True
+        return self._handle_slash_impl(text)
+
+    def _handle_slash_impl(self, text):
+        """Execute slash command synchronously; return True if recognized."""
         parsed = parse_slash_command(text)
         if parsed is None:
             return False
@@ -3980,6 +5427,51 @@ class App:
             self.open_diff()
         elif name == "diag":
             self.open_diag()
+        elif name == "approvals":
+            self.show_approvals()
+        elif name in ("approve_edit", "deny_edit"):
+            parsed_ae = parse_approve_edit_command(text)
+            if parsed_ae is None:
+                self.add("[approve_edit] koristi: /approve_edit <id> [session|project] ili /deny_edit <id>")
+            elif parsed_ae[0] == "invalid_scope":
+                self.add("[approve_edit] nepoznat scope '%s' (once|session|project)" % parsed_ae[2])
+            else:
+                act, eid, scope = parsed_ae
+                self.approve_pending_edit(eid, act, scope or None)
+        elif name == "pending_edit":
+            eid = str(arg or "").strip()
+            if not eid:
+                self.add("[pending_edit] koristi: /pending_edit <id>")
+            else:
+                self.show_pending_edit(eid)
+        elif name in ("approve", "deny"):
+            aid = str(arg or "").strip()
+            if not aid:
+                self.add("[approve] koristi: /approve <id> ili /deny <id>")
+            else:
+                self.add(self._approval_command(name, aid))
+        elif name == "plan":
+            self.handle_plan_toggle(arg)
+        elif name == "build":
+            self.set_agent_mode("build")
+        elif name == "plan_show":
+            self.show_plan(arg)
+        elif name == "plan_build":
+            self.build_plan(arg)
+        elif name == "plan_reject":
+            self.reject_plan(arg)
+        elif name == "search":
+            self.search_sessions_cmd(arg)
+        elif name == "fork":
+            self.fork_session_cmd(arg)
+        elif name == "export":
+            self.export_session_cmd(arg)
+        elif name == "rename":
+            self.rename_session_cmd(arg)
+        elif name == "import":
+            self.import_session_cmd(arg)
+        elif name in ("term", "term_open", "term_input", "term_close"):
+            self.handle_term_command(name, arg)
         return True
 
     # ---- komandna paleta ----
@@ -4030,9 +5522,23 @@ class App:
         elif cid == "status":
             self.add("[status] " + status_summary(self.token, self.base))
         elif cid == "approvals":
-            _ar = list_approvals(self.token, self.base)
-            self.approvals_count = len(_ar.get("items") or [])
-            self.add(self._fmt_approvals(_ar))
+            self.handle_slash("/approvals")
+        elif cid == "plan":
+            self.handle_slash("/plan")
+        elif cid == "build":
+            self.handle_slash("/build")
+        elif cid == "plan_show":
+            self.handle_slash("/plan_show")
+        elif cid == "plan_build":
+            self.handle_slash("/plan_build")
+        elif cid == "plan_reject":
+            self.handle_slash("/plan_reject")
+        elif cid == "search_sessions":
+            self.handle_slash("/search " + str(getattr(self, "last_search_query", "") or ""))
+        elif cid == "fork_session":
+            self.handle_slash("/fork")
+        elif cid == "export_session":
+            self.handle_slash("/export")
         elif cid == "permissions":
             self.handle_permissions("/permissions")
         elif cid == "permissions_next":
@@ -4089,7 +5595,10 @@ class App:
             self.q.put(("sse", ev))
 
         pm = str(getattr(self, "permission_mode", "") or "").strip().lower()
-        agent_mode = "plan" if pm == "plan" else "build"
+        if hasattr(self, "agent_mode"):
+            agent_mode = normalize_agent_mode(getattr(self, "agent_mode", "build")) or "build"
+        else:
+            agent_mode = "plan" if pm == "plan" else "build"
         try:
             r = stream_chat_events(
                 text, getattr(self, "sid", ""),
@@ -4196,6 +5705,8 @@ class App:
             pass
         try:
             t = _norm_event_type(ev)
+            if t in ("edit_pending", "pending_edit", "approval_request", "pending"):
+                self._pending_seen = True
             if t == "phase":
                 ph = str(state.get("phase") or "")
                 key = "phase:" + ph
@@ -4329,6 +5840,37 @@ class App:
             pass
         if isinstance(result, dict) and result.get("error"):
             self._show_turn_error(result.get("error"))
+        # plan card when turn_done carries plan_id/plan_path
+        try:
+            plan = {}
+            if isinstance(state, dict) and isinstance(state.get("plan"), dict):
+                plan = state.get("plan")
+            pid = str(plan.get("plan_id") or
+                      (state.get("plan_id") if isinstance(state, dict) else "") or
+                      (result.get("plan_id") if isinstance(result, dict) else "") or "").strip()
+            ppath = str(plan.get("plan_path") or
+                        (state.get("plan_path") if isinstance(state, dict) else "") or
+                        (result.get("plan_path") if isinstance(result, dict) else "") or "").strip()
+            if pid or ppath:
+                self.plan_id = pid
+                self.plan_path = ppath
+                key = (pid, ppath)
+                if getattr(self, "_plan_card_key", None) != key:
+                    self._plan_card_key = key
+                    ptext = str(plan.get("plan") or plan.get("text") or "") if isinstance(plan, dict) else ""
+                    self.add("\n".join(plan_card_lines(pid, ppath, ptext)), kind="plan")
+        except Exception:
+            pass
+        # refresh pending edits on turn_done if pending events seen
+        try:
+            sp = state.get("pending") if isinstance(state, dict) else None
+            if getattr(self, "_pending_seen", False) or (isinstance(sp, list) and sp):
+                self._pending_seen = False
+                fn = getattr(self, "refresh_pending_edits", None)
+                if callable(fn):
+                    fn(silent=True)
+        except Exception:
+            pass
         try:
             self._maybe_beep(stdscr)
         except Exception:
@@ -4374,6 +5916,15 @@ class App:
                                                    cost=val.get("cost"))
                         except Exception:
                             pass
+                elif kind == "shell_line":
+                    self.add(_scrub_secrets(str(val)), kind="shell")
+                elif kind == "shell_done":
+                    if isinstance(val, dict):
+                        self.shell_busy = False
+                        self.shell_rc = val.get("rc")
+                        self.add(_scrub_secrets(format_shell_result(
+                            val.get("rc"), val.get("out") or "",
+                            val.get("error") or "", val.get("dur_s"))))
                 self._dirty = True
         except queue.Empty:
             pass
@@ -4584,6 +6135,14 @@ class App:
             pm = getattr(self, "permission_mode", "")
             if pm:
                 head += " · perm=%s" % pm
+            am = normalize_agent_mode(getattr(self, "agent_mode", "")) or "build"
+            head += " · %s" % am.upper()
+            sname = str(getattr(self, "session_name", "") or "").strip()
+            if sname:
+                head += " · name=%s" % truncate(sname, 24)
+            mo = str(getattr(self, "model_override", "") or "").strip()
+            if mo:
+                head += " · override=%s" % truncate(mo, 24)
             put(0, 0, head, cp(2) | A_BOLD, max(0, w - 1))
             logh = max(2, h - 5)
             styled = self.display_styled_lines()
@@ -4607,7 +6166,9 @@ class App:
                         or bool(getattr(self, "sessions_open", False))
                         or bool(getattr(self, "palette_open", False))
                         or bool(getattr(self, "diff_open", False))
-                        or bool(getattr(self, "diag_open", False)))
+                        or bool(getattr(self, "diag_open", False))
+                        or bool(getattr(self, "approvals_open", False))
+                        or bool(getattr(self, "preview_open", False)))
             if not overlays and h - 3 >= 0:
                 col = 2 + (cur - start)
                 try:
@@ -4630,7 +6191,27 @@ class App:
             stat = render_statusline(self.status_state(), "concise")
             attr = cp(4) if bool(getattr(self, "busy", False)) else cp(3)
             put(h - 1, 0, stat, attr | A_REVERSE, max(0, w - 1))
-            if getattr(self, "help_open", False):
+            if getattr(self, "preview_open", False):
+                rows = list(getattr(self, "preview_lines", None) or ["(nema)"])
+                self._draw_overlay(stdscr, "Pending edit (Esc zatvori)", rows, -1)
+            elif getattr(self, "approvals_open", False):
+                rows = []
+                for it in getattr(self, "pending_edits", None) or []:
+                    if not isinstance(it, dict):
+                        continue
+                    target = it.get("path") or it.get("cmd") or it.get("rule") or ""
+                    if it.get("kind") == "cmd":
+                        target = "cmd: " + str(target)
+                    rows.append("%-18s %-6s %s" % (
+                        truncate(it.get("id"), 18),
+                        truncate(it.get("kind") or it.get("tool") or "edit", 6),
+                        truncate(_scrub_secrets(target), 40)))
+                if not rows:
+                    rows = ["(nema pending izmjena)"]
+                self._draw_overlay(
+                    stdscr, "Pending edits (a/s/P/d, Enter=preview)", rows,
+                    _as_int(getattr(self, "approvals_idx", 0), 0))
+            elif getattr(self, "help_open", False):
                 self._draw_overlay(stdscr, "Pomoc / tipke", list(HELP_LINES), -1)
             elif getattr(self, "sessions_open", False):
                 rows = []
@@ -4685,6 +6266,50 @@ class App:
             action = keybind_action(ch, kb, cm) if cm is not None else None
         except Exception:
             action = None
+        # pending edit preview overlay
+        if bool(getattr(self, "preview_open", False)):
+            if isinstance(ch, str) and ch in ("\x1b", "q", "\n", "\r"):
+                self.preview_open = False
+                self._dirty = True
+            return True
+        # approvals / pending edits overlay
+        if bool(getattr(self, "approvals_open", False)):
+            items = getattr(self, "pending_edits", None) or []
+            if isinstance(ch, str) and ch in ("\x1b", "q"):
+                self.approvals_open = False
+                self._dirty = True
+                return True
+            up = getattr(cm, "KEY_UP", None) if cm is not None else None
+            down = getattr(cm, "KEY_DOWN", None) if cm is not None else None
+            if (up is not None and ch == up) or (isinstance(ch, str) and ch == "k"):
+                if items:
+                    self.approvals_idx = (max(0, _as_int(getattr(self, "approvals_idx", 0), 0)) - 1) % len(items)
+                return True
+            if (down is not None and ch == down) or (isinstance(ch, str) and ch == "j"):
+                if items:
+                    self.approvals_idx = (max(0, _as_int(getattr(self, "approvals_idx", 0), 0)) + 1) % len(items)
+                return True
+            if not items:
+                return True
+            idx = min(max(_as_int(getattr(self, "approvals_idx", 0), 0), 0), len(items) - 1)
+            cur = items[idx] if isinstance(items[idx], dict) else {}
+            eid = str(cur.get("id") or "")
+            if isinstance(ch, str) and ch in ("\n", "\r"):
+                if eid:
+                    self.show_pending_edit(eid)
+                return True
+            if isinstance(ch, str) and ch in ("a", "s", "P", "d"):
+                if not eid:
+                    return True
+                act = {"a": "allow", "s": "session", "P": "project", "d": "deny"}[ch]
+                self.approve_pending_edit(eid, act)
+                left = getattr(self, "pending_edits", None) or []
+                if not left:
+                    self.approvals_open = False
+                else:
+                    self.approvals_idx = min(idx, len(left) - 1)
+                return True
+            return True
         # diff / diag overlays
         if bool(getattr(self, "diff_open", False)):
             if isinstance(ch, str) and ch in ("\x1b", "q"):
@@ -4842,28 +6467,7 @@ class App:
                 self.cursor = 0
                 self.hist_draft = ""
                 if text:
-                    self.add("> " + text, kind="user")
-                    self.history = append_history(self.history, text, HISTORY_MAX)
-                    _save_history(text)
-                    self.hist_idx = len(self.history)
-                    _cmd = _parse_approval_command(text)
-                    if self.handle_slash(text):
-                        pass
-                    elif _cmd is not None:
-                        self.add(self._approval_command(_cmd[0], _cmd[1]))
-                    elif not self.busy:
-                        self.busy = True
-                        self.turn_start = time.time()
-                        self.turn_state = new_turn_state()
-                        self._turn_live = True
-                        self._committed_turn_id = None
-                        self.reasoning_expanded = False
-                        self.expanded_tools = set()
-                        self._turn_seen = set()
-                        self._last_stream_error = ""
-                        self.stream_text = ""
-                        self._dirty = True
-                        threading.Thread(target=self.worker, args=(text,), daemon=True).start()
+                    self.handle_input(text)
                 else:
                     self.hist_idx = len(self.history)
                 continue
