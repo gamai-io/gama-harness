@@ -58,10 +58,7 @@ research, and a GAMACODE codebase gap audit. This is a plan, not a claim of pari
 
 ### Wave 2 — TUI parity and edit reliability (2-4 weeks)
 
-7. **Structured TUI** (rewrite `gama_tui.py` or add `gama_tui2`): SSE structured events, tool
-   cards, collapsible reasoning, inline diff viewer, diagnostics/test panel, file navigation,
-   `@file` picker, approvals/pending-edit diff/apply/deny, live context/cost, `!cmd`/PTY shell,
-   attachments, notifications; eliminate duplicate streaming retry; structured session resume.
+7. **Structured TUI** — **Batch A implemented batch 173** in `gama_tui.py` (stdlib-only): SSE block parser (`SSEBlockParser`/`parse_sse_events`/dedupe), event reducer (`new_turn_state`/`reduce_turn_event`/`finalize_turn_state`) for delta/reason/tool/diff/edit_pending/diag/step_receipt/result_meta/done/error, single-POST `stream_chat_events` (no auto-resubmit), worker duplicate-generation fix, minimal queue/turn summary lines + statusline updates, XDG state dir with atomic 0600 session index + legacy `/tmp` migration, `diag` added to `_STREAM_UI_TYPES`. Remaining Batch B/C: structured tool cards/reasoning collapse/diff viewer/diagnostics-test panel, approvals/pending-edit diff/apply/deny UI, plan/build switch, sessions search/fork/export/resume parity, `!cmd`/PTY shell, attachments/notifications, i18n labels.
 8. **Plan/todo state machine**: `enter_plan_mode`/`exit_plan_mode`, editable `.gamacode/plans/`,
    checkbox todo validation, stale-plan reminders, read-only enforcement in plan mode.
 9. **Edit reliability**: expand fuzzy replacers (block-anchor, indentation-flexible,

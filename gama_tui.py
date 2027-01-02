@@ -12,6 +12,7 @@ Commands:
   (default sid for permission flags: "local")
 """
 import argparse
+import codecs
 import json
 import os
 import queue
@@ -25,6 +26,9 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+_ORIG_URLOPEN = urllib.request.urlopen
+urlopen = _ORIG_URLOPEN
 
 DEFAULT_BASE = os.environ.get("GAMA_HARNESS_URL", "http://127.0.0.1:7125")
 ENV_FILE = "/etc/gama-harness.env"
@@ -694,6 +698,16 @@ def _open_url(req, base, timeout):
     return opener.open(req, timeout=timeout)
 
 
+def _stream_open(req, base, timeout):
+    """Open streaming POST; honors monkeypatched urlopen in tests and keeps redirect guard."""
+    fn = globals().get("urlopen")
+    if fn is not None and fn is not _ORIG_URLOPEN:
+        return fn(req, timeout=timeout)
+    if urllib.request.urlopen is not _ORIG_URLOPEN:
+        return urllib.request.urlopen(req, timeout=timeout)
+    return _open_url(req, base, timeout)
+
+
 def _http(method, path, body=None, token="", base=DEFAULT_BASE, timeout=60):
     _ok_b, _err_b = validate_base_url(base)
     if not _ok_b:
@@ -799,6 +813,258 @@ def _parse_sse_line(line):
     return ev if isinstance(ev, dict) else None
 
 
+class SSEBlockParser:
+    """Incremental SSE block parser (stdlib only, pure).
+
+    feed(chunk) accepts str or bytes and returns completed blocks:
+    {"event": name, "data": data_str, "id": event_id}. Comments and
+    [DONE] blocks are ignored; multi-line data is joined with a newline.
+    Handles chunk boundaries, CRLF/LF/CR line endings and raw typed JSON
+    lines from the legacy /stream endpoint.
+    """
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self._buf = ""
+        self._event = ""
+        self._data = []
+        self._id = ""
+        self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
+
+    def flush(self):
+        """Flush a trailing block without a final blank line."""
+        out = []
+        if self._buf:
+            line = self._buf
+            self._buf = ""
+            self._process_line(line, out)
+        self._process_line("", out)
+        return out
+
+    def _dispatch(self, out):
+        if self._data:
+            data = "\n".join(self._data)
+            if data.strip() and data.strip() != "[DONE]":
+                out.append({"event": self._event or "", "data": data, "id": self._id or ""})
+        self._event = ""
+        self._data = []
+        self._id = ""
+
+    def _process_line(self, line, out):
+        if line == "":
+            self._dispatch(out)
+            return
+        if line.startswith(":"):
+            return
+        s = line.lstrip()
+        if s.startswith("{"):
+            # Legacy /stream may send typed JSON lines without a data: prefix.
+            self._dispatch(out)
+            out.append({"event": "", "data": s, "id": ""})
+            return
+        if ":" in line:
+            field, val = line.split(":", 1)
+            if val.startswith(" "):
+                val = val[1:]
+        else:
+            field, val = line, ""
+        if field == "event":
+            self._event = val.strip()
+        elif field == "data":
+            self._data.append(val)
+        elif field == "id":
+            if "\x00" not in val:
+                self._id = val.strip()
+        # retry and unknown fields are ignored
+
+    def feed(self, chunk):
+        out = []
+        if chunk is None:
+            return out
+        if isinstance(chunk, (bytes, bytearray, memoryview)):
+            try:
+                text = self._decoder.decode(bytes(chunk))
+            except Exception:
+                text = bytes(chunk).decode("utf-8", "replace")
+        else:
+            text = str(chunk)
+        if not text:
+            return out
+        self._buf += text
+        while True:
+            buf = self._buf
+            if not buf:
+                break
+            pn = buf.find("\n")
+            pr = buf.find("\r")
+            if pn < 0 and pr < 0:
+                break
+            if pn < 0:
+                pos = pr
+            elif pr < 0:
+                pos = pn
+            else:
+                pos = pn if pn < pr else pr
+            if buf[pos] == "\r" and pos == len(buf) - 1:
+                break  # CRLF may be split across chunks
+            if buf[pos] == "\r" and pos + 1 < len(buf) and buf[pos + 1] == "\n":
+                consume = pos + 2
+            else:
+                consume = pos + 1
+            line = buf[:pos]
+            self._buf = buf[consume:]
+            self._process_line(line, out)
+        return out
+
+
+def _sse_block_to_event(block):
+    """Parse one SSEBlockParser block -> typed event dict (or None)."""
+    if not isinstance(block, dict):
+        return None
+    data = block.get("data")
+    if isinstance(data, (bytes, bytearray)):
+        data = bytes(data).decode("utf-8", "replace")
+    s = str(data if data is not None else "").strip()
+    if not s or s == "[DONE]":
+        return None
+    try:
+        obj = json.loads(s)
+    except Exception:
+        return None
+    if not isinstance(obj, dict):
+        return None
+    name = str(block.get("event") or "").strip()
+    bid = str(block.get("id") or "").strip()
+    ev = dict(obj)
+    if name:
+        ev["_sse_event"] = name
+        ev.setdefault("event", name)
+    else:
+        ev.setdefault("event", "")
+    if bid:
+        ev["_sse_id"] = bid
+        ev.setdefault("event_id", bid)
+    ev.setdefault("id", bid)
+    ev.setdefault("data", s)
+    if name and name != "message":
+        ev["type"] = name
+    else:
+        ev["type"] = str(obj.get("type") or name or "")
+    return ev
+
+
+def parse_sse_events(text_or_lines):
+    """Parse SSE text/lines and/or legacy typed JSON lines -> list of event dicts.
+
+    Named /chat_stream events (event: delta / tool / result_meta / done ...)
+    and legacy /stream data lines with type=gama_text/gama_reason/... are
+    normalized to dicts with a "type" field. Malformed JSON is ignored safely.
+    """
+    if text_or_lines is None:
+        return []
+    parser = SSEBlockParser()
+    blocks = []
+    try:
+        if isinstance(text_or_lines, (str, bytes, bytearray)):
+            blocks.extend(parser.feed(text_or_lines))
+            blocks.extend(parser.flush())
+        else:
+            for ln in text_or_lines:
+                if isinstance(ln, (bytes, bytearray)):
+                    blocks.extend(parser.feed(bytes(ln) + b"\n"))
+                else:
+                    blocks.extend(parser.feed(str(ln) + "\n"))
+            blocks.extend(parser.flush())
+    except Exception:
+        return []
+    out = []
+    for block in blocks:
+        ev = _sse_block_to_event(block)
+        if ev is not None:
+            out.append(ev)
+    return out
+
+
+_NAMED_TO_MSG_TYPE = {
+    "tool": "tool_call",
+    "tool_use": "tool_use",
+    "tool_result": "tool_result",
+    "reset": "gama_reset",
+    "edit_pending": "edit_pending",
+    "diff": "diff",
+}
+
+
+class SSEEventDeduper:
+    """Drop duplicate SSE events by id/_sse_seq and paired message copies."""
+
+    def __init__(self):
+        self._seen_ids = set()
+        self._last_named = None
+
+    @staticmethod
+    def _event_id(ev):
+        for key in ("_sse_id", "_sse_seq", "event_id", "sse_id"):
+            val = ev.get(key)
+            if val is not None and str(val) != "":
+                return str(val)
+        return ""
+
+    @staticmethod
+    def _sig(ev):
+        try:
+            drop = {"type", "_sse_event", "event", "_sse_id", "_sse_seq",
+                    "event_id", "sse_id", "data", "ts"}
+            items = {k: v for k, v in ev.items() if k not in drop}
+            return json.dumps(items, sort_keys=True, ensure_ascii=False, default=str)
+        except Exception:
+            return ""
+
+    def accept(self, ev):
+        """Return True if ev should be processed, False if duplicate."""
+        try:
+            if not isinstance(ev, dict):
+                return False
+            eid = self._event_id(ev)
+            if eid:
+                if eid in self._seen_ids:
+                    return False
+                self._seen_ids.add(eid)
+            t = str(ev.get("type") or "")
+            name = str(ev.get("_sse_event") or ev.get("event") or "")
+            is_message = (name == "message") or (t == "message")
+            if is_message:
+                if self._last_named is not None:
+                    mtype, sig = self._last_named
+                    self._last_named = None
+                    if t == mtype and self._sig(ev) == sig:
+                        return False
+                return True
+            if name and name != "message":
+                mtype = _NAMED_TO_MSG_TYPE.get(name) or name
+                self._last_named = (mtype, self._sig(ev))
+            else:
+                self._last_named = None
+            return True
+        except Exception:
+            return bool(isinstance(ev, dict))
+
+    def is_duplicate(self, ev):
+        return not self.accept(ev)
+
+
+def dedupe_sse_events(events):
+    """Return events with ids and paired message copies deduped."""
+    out = []
+    deduper = SSEEventDeduper()
+    for ev in events or []:
+        if deduper.accept(ev):
+            out.append(ev)
+    return out
+
+
 def _consume_sse(lines, on_event=None):
     events = []
     for ln in lines or []:
@@ -829,6 +1095,970 @@ def _stream_ticket(sid, token="", base=DEFAULT_BASE, timeout=10):
     if not r.get("ok") or not isinstance(ticket, str) or not ticket:
         return ""
     return ticket
+
+
+def _as_int(value, default=0):
+    try:
+        if value is None or isinstance(value, bool):
+            return default
+        return int(value)
+    except Exception:
+        try:
+            return int(float(value))
+        except Exception:
+            return default
+
+
+def _as_float(value, default=0.0):
+    try:
+        if value is None or isinstance(value, bool):
+            return default
+        return float(value)
+    except Exception:
+        return default
+
+
+def new_turn_state():
+    """Initial structured state for one streamed TUI turn."""
+    return {
+        "text": "",
+        "reasoning": "",
+        "reasoning_expanded": False,
+        "tools": {},
+        "files": {},
+        "diff_stats": {"add": 0, "del": 0, "files": 0},
+        "pending": [],
+        "phase": "",
+        "status_text": "",
+        "step": 0,
+        "receipts": [],
+        "usage": {},
+        "cost_usd": 0.0,
+        "ctx_pct": None,
+        "plan": {},
+        "diagnostics": [],
+        "last_test": None,
+        "done": False,
+        "say": "",
+        "model_served": "",
+        "verified": None,
+        "error": "",
+        "events": [],
+    }
+
+
+def _parse_test_summary(text, ok=None):
+    t = str(text or "")
+    if not t:
+        return None
+    passed_vals = [int(x) for x in re.findall(r"(\d+)\s+passed\b", t, re.I)]
+    failed_vals = [int(x) for x in re.findall(r"(\d+)\s+failed\b", t, re.I)]
+    error_vals = [int(x) for x in re.findall(r"(\d+)\s+errors?\b", t, re.I)]
+    failed_lines = []
+    error_lines = []
+    for ln in t.splitlines():
+        s = ln.strip()
+        if not s:
+            continue
+        if re.search(r"\bFAILED\b", s):
+            failed_lines.append(s[:240])
+        elif re.search(r"\bERROR\b", s):
+            error_lines.append(s[:240])
+    if not (passed_vals or failed_vals or error_vals or failed_lines or error_lines):
+        return None
+    passed_n = passed_vals[-1] if passed_vals else 0
+    failed_n = max(failed_vals[-1] if failed_vals else 0, len(failed_lines))
+    errors_n = max(error_vals[-1] if error_vals else 0, len(error_lines))
+    ok_flag = bool(ok) if ok is not None else (failed_n == 0 and errors_n == 0)
+    if failed_n or errors_n:
+        ok_flag = False
+    return {
+        "passed": passed_n,
+        "failed": failed_n,
+        "errors": errors_n,
+        "ok": ok_flag,
+        "failed_tests": failed_lines[:5],
+        "error_lines": error_lines[:5],
+    }
+
+
+def _parse_diff_files(diff_text):
+    text = str(diff_text or "")
+    if not text:
+        return []
+    files = []
+    seen = {}
+    cur = None
+    for ln in text.split("\n"):
+        if ln.startswith("+++ "):
+            p = ln[4:].strip()
+            if p.startswith("b/") or p.startswith("a/"):
+                p = p[2:]
+            if p and p != "/dev/null":
+                if p not in seen:
+                    seen[p] = {"path": p, "add": 0, "del": 0}
+                    files.append(seen[p])
+                cur = seen[p]
+            continue
+        if ln.startswith("--- "):
+            continue
+        if cur is None:
+            continue
+        if ln.startswith("+"):
+            cur["add"] += 1
+        elif ln.startswith("-"):
+            cur["del"] += 1
+    return files
+
+
+def _norm_diff_files(diff_files, diff_text="", path=""):
+    out = []
+    if isinstance(diff_files, list):
+        for it in diff_files:
+            if not isinstance(it, dict):
+                continue
+            p = str(it.get("path") or it.get("file") or it.get("filepath") or "").strip()
+            if not p:
+                continue
+            out.append({
+                "path": p,
+                "add": _as_int(it.get("add", it.get("added", 0))),
+                "del": _as_int(it.get("del", it.get("removed", 0))),
+            })
+    if not out and diff_text:
+        out = _parse_diff_files(diff_text)
+        if not out and path:
+            lines = str(diff_text).split("\n")
+            add = sum(1 for l in lines if l.startswith("+") and not l.startswith("+++"))
+            dele = sum(1 for l in lines if l.startswith("-") and not l.startswith("---"))
+            out = [{"path": str(path), "add": add, "del": dele}]
+    return out
+
+
+def _merge_diff_files(state, entries):
+    files = state.setdefault("files", {})
+    if not isinstance(files, dict):
+        files = {}
+        state["files"] = files
+    for e in entries or []:
+        if not isinstance(e, dict):
+            continue
+        p = str(e.get("path") or "").strip()
+        if not p:
+            continue
+        cur = files.get(p)
+        if not isinstance(cur, dict):
+            cur = {"path": p, "add": 0, "del": 0}
+            files[p] = cur
+        cur["add"] = _as_int(cur.get("add")) + _as_int(e.get("add"))
+        cur["del"] = _as_int(cur.get("del")) + _as_int(e.get("del"))
+    stats = state.setdefault("diff_stats", {"add": 0, "del": 0, "files": 0})
+    if not isinstance(stats, dict):
+        stats = {"add": 0, "del": 0, "files": 0}
+        state["diff_stats"] = stats
+    stats["add"] = sum(_as_int(v.get("add")) for v in files.values() if isinstance(v, dict))
+    stats["del"] = sum(_as_int(v.get("del")) for v in files.values() if isinstance(v, dict))
+    stats["files"] = len(files)
+
+
+def _diag_entries_from_raw(raw, fallback_file=""):
+    out = []
+    if isinstance(raw, list):
+        for d in raw:
+            if isinstance(d, dict):
+                x = dict(d)
+                if fallback_file and not x.get("file"):
+                    x["file"] = fallback_file
+                out.append(x)
+            elif d is not None:
+                out.append({"file": fallback_file, "message": str(d)})
+    elif isinstance(raw, dict):
+        items = raw.get("items")
+        if isinstance(items, list) and items and not any(
+                k in raw for k in ("message", "msg", "text", "line")):
+            f = raw.get("file") or raw.get("path") or fallback_file
+            for it in items:
+                if isinstance(it, dict):
+                    x = dict(it)
+                    if f and not x.get("file"):
+                        x["file"] = f
+                    out.append(x)
+                elif it is not None:
+                    out.append({"file": f, "message": str(it)})
+        else:
+            x = dict(raw)
+            if fallback_file and not x.get("file"):
+                x["file"] = fallback_file
+            out.append(x)
+    return out
+
+
+def _diag_event_entries(ev):
+    f = str(ev.get("file") or ev.get("path") or "")
+    if ev.get("diagnostics") is not None:
+        return _diag_entries_from_raw(ev.get("diagnostics"), f)
+    items = ev.get("items")
+    if isinstance(items, list) and items:
+        return _diag_entries_from_raw({"items": items, "file": f}, f)
+    entry = {}
+    for k in ("file", "line", "col", "severity", "sev", "msg", "message",
+              "tool", "source", "text", "count", "errors", "warnings"):
+        if ev.get(k) is not None:
+            entry[k] = ev.get(k)
+    if isinstance(items, list):
+        entry.setdefault("items", items)
+    if not entry:
+        entry = {"text": str(ev.get("text") or "")}
+    return [entry]
+
+
+def _append_diags(state, entries):
+    if not entries:
+        return
+    diags = state.setdefault("diagnostics", [])
+    if not isinstance(diags, list):
+        diags = []
+        state["diagnostics"] = diags
+    for e in entries:
+        if isinstance(e, dict):
+            diags.append(e)
+        elif e is not None:
+            diags.append({"message": str(e)})
+    if len(diags) > 500:
+        del diags[:-500]
+
+
+def _tool_name(ev):
+    return str(ev.get("name") or ev.get("tool") or "").strip()
+
+
+def _new_tool_entry(tid, name):
+    return {
+        "id": tid or "",
+        "name": name or tid or "tool",
+        "status": "running",
+        "ok": None,
+        "ms": 0,
+        "text": "",
+        "preview": "",
+        "diff": "",
+        "diff_files": [],
+        "progress": "",
+        "output": "",
+    }
+
+
+def _find_or_latest_tool(state, ev, create=True):
+    tools = state.setdefault("tools", {})
+    if not isinstance(tools, dict):
+        tools = {}
+        state["tools"] = tools
+    tid = str(ev.get("id") or "").strip()
+    name = _tool_name(ev)
+    if tid and tid in tools and isinstance(tools.get(tid), dict):
+        return tid, tools[tid]
+    if name:
+        for k in reversed(list(tools.keys())):
+            ent = tools.get(k)
+            if isinstance(ent, dict) and ent.get("name") == name:
+                return k, ent
+    for k in reversed(list(tools.keys())):
+        ent = tools.get(k)
+        if isinstance(ent, dict) and ent.get("status") == "running":
+            return k, ent
+    if not create:
+        return None, None
+    base_key = tid or name or ("tool-%d" % (len(tools) + 1))
+    key = base_key
+    n = 1
+    while key in tools:
+        n += 1
+        key = "%s#%d" % (base_key, n)
+    ent = _new_tool_entry(tid, name)
+    tools[key] = ent
+    return key, ent
+
+
+def _tool_call_reduce(state, ev):
+    tools = state.setdefault("tools", {})
+    if not isinstance(tools, dict):
+        tools = {}
+        state["tools"] = tools
+    tid = str(ev.get("id") or "").strip()
+    name = _tool_name(ev)
+    key = None
+    if tid:
+        key = tid
+    elif name:
+        for k in reversed(list(tools.keys())):
+            ent = tools.get(k)
+            if isinstance(ent, dict) and ent.get("name") == name and ent.get("status") == "running":
+                key = k
+                break
+        if key is None:
+            key = name
+            n = 1
+            while key in tools:
+                n += 1
+                key = "%s#%d" % (name, n)
+    else:
+        key = "tool-%d" % (len(tools) + 1)
+        while key in tools:
+            key = key + "#"
+    ent = tools.get(key)
+    if not isinstance(ent, dict):
+        ent = _new_tool_entry(tid, name)
+        tools[key] = ent
+    if name:
+        ent["name"] = name
+    if tid:
+        ent["id"] = tid
+    if ent.get("status") not in ("done", "error"):
+        ent["status"] = "running"
+    preview = ev.get("preview")
+    if preview is None:
+        preview = ev.get("args")
+    if preview is not None:
+        if isinstance(preview, (dict, list)):
+            try:
+                preview = json.dumps(preview, ensure_ascii=False)
+            except Exception:
+                preview = str(preview)
+        ent["preview"] = str(preview)[:500]
+    for k in ("step", "ts"):
+        if ev.get(k) is not None:
+            ent[k] = ev.get(k)
+    return True
+
+
+def _tool_result_reduce(state, ev):
+    tools = state.setdefault("tools", {})
+    if not isinstance(tools, dict):
+        tools = {}
+        state["tools"] = tools
+    tid = str(ev.get("id") or "").strip()
+    name = _tool_name(ev)
+    key = None
+    if tid and tid in tools and isinstance(tools.get(tid), dict):
+        key = tid
+    if key is None and name:
+        for k in reversed(list(tools.keys())):
+            ent = tools.get(k)
+            if isinstance(ent, dict) and ent.get("name") == name and ent.get("status") == "running":
+                key = k
+                break
+    if key is None and name:
+        for k in reversed(list(tools.keys())):
+            ent = tools.get(k)
+            if isinstance(ent, dict) and ent.get("name") == name:
+                key = k
+                break
+    if key is None:
+        base_key = tid or name or ("tool-%d" % (len(tools) + 1))
+        key = base_key
+        n = 1
+        while key in tools:
+            n += 1
+            key = "%s#%d" % (base_key, n)
+        tools[key] = _new_tool_entry(tid, name)
+    ent = tools[key]
+    ok = True
+    if ev.get("ok") is not None:
+        ok = bool(ev.get("ok"))
+    elif ev.get("error"):
+        ok = False
+    ent["ok"] = ok
+    ent["status"] = "done" if ok else "error"
+    ent["ms"] = _as_int(ev.get("ms", ev.get("duration_ms", 0)))
+    if name:
+        ent["name"] = name
+    if tid:
+        ent["id"] = tid
+    text = ev.get("text")
+    if text is None:
+        text = ev.get("output")
+    if text is None:
+        text = ev.get("result")
+    if isinstance(text, (dict, list)):
+        try:
+            text = json.dumps(text, ensure_ascii=False)
+        except Exception:
+            text = str(text)
+    ent["text"] = str(text or "")[:12000]
+    diff = ev.get("diff")
+    if diff is None:
+        diff = ev.get("patch")
+    if isinstance(diff, dict):
+        diff = diff.get("text") or diff.get("diff") or ""
+    if diff is not None:
+        ent["diff"] = str(diff or "")[:12000]
+    dfiles = _norm_diff_files(ev.get("diff_files"),
+                              diff_text=ent.get("diff") or "",
+                              path=ev.get("path") or ev.get("file") or "")
+    if dfiles:
+        ent["diff_files"] = dfiles[:50]
+        _merge_diff_files(state, dfiles)
+    summ = _parse_test_summary(ent["text"], ok=ok)
+    if summ is not None:
+        summ["tool"] = name or ent.get("name") or ""
+        state["last_test"] = summ
+    if ev.get("diagnostics") is not None:
+        _append_diags(state, _diag_entries_from_raw(ev.get("diagnostics")))
+    if ev.get("diag") is not None:
+        _append_diags(state, _diag_entries_from_raw(ev.get("diag")))
+    return True
+
+
+def _apply_meta_fields(state, ev):
+    if not isinstance(ev, dict):
+        return
+    usage = ev.get("usage")
+    if isinstance(usage, dict):
+        cur = state.setdefault("usage", {})
+        if not isinstance(cur, dict):
+            cur = {}
+            state["usage"] = cur
+        for k, v in usage.items():
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                cur[k] = float(v) if isinstance(v, float) else int(v)
+            elif k not in cur:
+                cur[k] = v
+    for k in ("ctx_pct", "context_pct", "ctx_percent"):
+        if ev.get(k) is not None:
+            state["ctx_pct"] = ev.get(k)
+            break
+    if isinstance(usage, dict):
+        for k in ("ctx_pct", "context_pct"):
+            if state.get("ctx_pct") is None and usage.get(k) is not None:
+                state["ctx_pct"] = usage.get(k)
+        if state.get("ctx_pct") is None:
+            ct = usage.get("context_tokens")
+            if ct is None:
+                ct = usage.get("ctx_tokens")
+            cw = usage.get("context_window")
+            if cw is None:
+                cw = usage.get("ctx_window")
+            if cw is None:
+                cw = usage.get("context_limit")
+            if ct is not None and cw:
+                try:
+                    state["ctx_pct"] = round(100.0 * float(ct) / float(cw), 1)
+                except Exception:
+                    pass
+    cost = ev.get("cost_usd")
+    if cost is None and isinstance(usage, dict):
+        cost = usage.get("cost_usd") if usage.get("cost_usd") is not None else usage.get("cost")
+    if cost is not None:
+        state["cost_usd"] = _as_float(cost, _as_float(state.get("cost_usd")))
+    plan = state.setdefault("plan", {})
+    if not isinstance(plan, dict):
+        plan = {}
+        state["plan"] = plan
+    for k in ("plan_id", "plan_path", "mode"):
+        if ev.get(k) is not None and str(ev.get(k)) != "":
+            plan[k] = str(ev.get(k))
+    if isinstance(ev.get("plan"), dict):
+        for k in ("plan_id", "plan_path", "mode"):
+            if ev["plan"].get(k) is not None and str(ev["plan"].get(k)) != "":
+                plan[k] = str(ev["plan"].get(k))
+    ms = ev.get("model_served")
+    if ms is None:
+        ms = ev.get("model")
+    if ms:
+        state["model_served"] = str(ms)
+    if "verified" in ev and ev.get("verified") is not None:
+        state["verified"] = bool(ev.get("verified"))
+    if ev.get("error") is not None and ev.get("ok") is False:
+        state["error"] = str(ev.get("error"))
+
+
+def _step_receipt_reduce(state, ev):
+    receipts = state.setdefault("receipts", [])
+    if not isinstance(receipts, list):
+        receipts = []
+        state["receipts"] = receipts
+    receipts.append(dict(ev))
+    usage = state.setdefault("usage", {})
+    if not isinstance(usage, dict):
+        usage = {}
+        state["usage"] = usage
+    for k in ("prompt_tokens", "completion_tokens", "cached_tokens",
+              "total_tokens", "reasoning_tokens", "input_tokens",
+              "output_tokens", "tokens"):
+        if ev.get(k) is not None:
+            usage[k] = _as_int(usage.get(k)) + _as_int(ev.get(k))
+    if ev.get("cost_usd") is not None:
+        state["cost_usd"] = _as_float(state.get("cost_usd")) + _as_float(ev.get("cost_usd"))
+    m = ev.get("model")
+    if m:
+        state["model_served"] = str(m)
+    if ev.get("step") is not None:
+        state["step"] = _as_int(ev.get("step"), _as_int(state.get("step")))
+    return True
+
+
+def _norm_event_type(ev):
+    t = str(ev.get("type") or "").strip()
+    if not t:
+        t = str(ev.get("_sse_event") or ev.get("event") or "").strip()
+    return t.lower()
+
+
+def reduce_turn_event(state, ev):
+    """Apply one normalized event to turn state (pure, deterministic, never raises)."""
+    try:
+        if not isinstance(state, dict) or not isinstance(ev, dict):
+            return False
+        events = state.setdefault("events", [])
+        if isinstance(events, list):
+            events.append(dict(ev))
+            if len(events) > 2000:
+                del events[:-2000]
+        t = _norm_event_type(ev)
+        if t in ("delta", "gama_text", "text", "prose", "content_delta"):
+            piece = ev.get("text")
+            if piece is None:
+                piece = ev.get("delta")
+            if piece is None:
+                piece = ev.get("content")
+            if isinstance(piece, (dict, list)):
+                piece = ""
+            s = str(piece if piece is not None else "")
+            if s:
+                cur = str(state.get("text") or "")
+                if len(cur) + len(s) > STREAM_CAP:
+                    s = s[:max(0, STREAM_CAP - len(cur))]
+                state["text"] = cur + s
+            return True
+        if t in ("reason", "gama_reason", "reasoning", "thinking", "reason_delta"):
+            piece = ev.get("text")
+            if piece is None:
+                piece = ev.get("delta")
+            if isinstance(piece, (dict, list)):
+                piece = ""
+            s = str(piece if piece is not None else "")
+            if s:
+                cur = str(state.get("reasoning") or "")
+                if len(cur) + len(s) > STREAM_CAP:
+                    s = s[:max(0, STREAM_CAP - len(cur))]
+                state["reasoning"] = cur + s
+            return True
+        if t in ("reset", "gama_reset", "gama_text_reset"):
+            state["text"] = ""
+            state["reasoning"] = ""
+            state["say"] = ""
+            state["done"] = False
+            return True
+        if t == "replace":
+            tx = ev.get("text")
+            if tx is None:
+                tx = ev.get("say")
+            state["text"] = str(tx if tx is not None else "")
+            return True
+        if t in ("tool", "tool_call", "tool_use", "toolevent"):
+            return _tool_call_reduce(state, ev)
+        if t == "tool_result":
+            return _tool_result_reduce(state, ev)
+        if t == "tool_progress":
+            _, ent = _find_or_latest_tool(state, ev, create=True)
+            if ent is not None:
+                pr = ev.get("progress")
+                if pr is None:
+                    pr = ev.get("text")
+                if pr is None:
+                    pr = ev.get("msg")
+                if pr is None:
+                    pr = ev.get("message")
+                if pr is not None:
+                    ent["progress"] = str(pr)[:500]
+            return True
+        if t == "tool_output":
+            _, ent = _find_or_latest_tool(state, ev, create=True)
+            if ent is not None:
+                chunk = ev.get("text")
+                if chunk is None:
+                    chunk = ev.get("output")
+                if chunk is None:
+                    chunk = ev.get("chunk")
+                if chunk is None:
+                    chunk = ev.get("line")
+                if isinstance(chunk, (dict, list)):
+                    try:
+                        chunk = json.dumps(chunk, ensure_ascii=False)
+                    except Exception:
+                        chunk = str(chunk)
+                if chunk is not None:
+                    out = str(ent.get("output") or "") + str(chunk)
+                    ent["output"] = out[-20000:]
+            return True
+        if t in ("diff", "gama_diff"):
+            path = str(ev.get("path") or ev.get("file") or "").strip()
+            diff = ev.get("diff")
+            if isinstance(diff, dict):
+                diff = diff.get("text") or diff.get("diff") or ""
+            diff = str(diff or "")
+            entries = []
+            if path and (ev.get("added") is not None or ev.get("removed") is not None):
+                entries.append({
+                    "path": path,
+                    "add": _as_int(ev.get("added")),
+                    "del": _as_int(ev.get("removed")),
+                })
+            if not entries:
+                entries = _norm_diff_files(ev.get("diff_files"), diff_text=diff, path=path)
+            _merge_diff_files(state, entries)
+            return True
+        if t == "edit_pending":
+            pending = state.setdefault("pending", [])
+            if not isinstance(pending, list):
+                pending = []
+                state["pending"] = pending
+            rec = {k: ev.get(k) for k in ("id", "path", "diff", "cmd", "ts")
+                   if ev.get(k) is not None}
+            if not rec.get("path") and ev.get("file"):
+                rec["path"] = ev.get("file")
+            if rec not in pending:
+                pending.append(rec)
+                if len(pending) > 200:
+                    del pending[:-200]
+            return True
+        if t == "phase":
+            state["phase"] = str(ev.get("phase") or ev.get("label") or ev.get("text") or "").strip()
+            return True
+        if t == "status":
+            tx = ev.get("text")
+            if tx is None:
+                tx = ev.get("status_text")
+            if tx is None:
+                tx = ev.get("status")
+            if tx is not None:
+                state["status_text"] = str(tx)
+            if ev.get("step") is not None:
+                state["step"] = _as_int(ev.get("step"), _as_int(state.get("step")))
+            return True
+        if t == "step_receipt":
+            return _step_receipt_reduce(state, ev)
+        if t == "diag":
+            _append_diags(state, _diag_event_entries(ev))
+            return True
+        if t == "result_meta":
+            _apply_meta_fields(state, ev)
+            say_val = ev.get("say")
+            if isinstance(say_val, str) and say_val and not state.get("say"):
+                state["say"] = say_val
+            if ev.get("ok") is False:
+                err = ev.get("error") or ev.get("err")
+                if err:
+                    state["error"] = str(err)
+            return True
+        if t == "done":
+            _apply_meta_fields(state, ev)
+            say_val = ev.get("say")
+            if not isinstance(say_val, str) or not say_val:
+                tx = ev.get("text")
+                if isinstance(tx, str) and tx:
+                    say_val = tx
+            if isinstance(say_val, str) and say_val:
+                state["say"] = say_val
+                state["text"] = say_val
+            if ev.get("ok") is False:
+                err = ev.get("err") or ev.get("error") or state.get("error") or "stream error"
+                state["error"] = str(err)
+            state["done"] = True
+            return True
+        if t == "error":
+            err = ev.get("err")
+            if err is None:
+                err = ev.get("error")
+            if err is None:
+                err = ev.get("message")
+            if err is None:
+                err = ev.get("text")
+            if err is None:
+                err = "error"
+            if str(err) != "":
+                state["error"] = str(err)
+            return True
+        return False
+    except Exception:
+        return False
+
+
+def _snapshot_reasoning(snapshot, depth=0):
+    if snapshot is None or depth > 8:
+        return ""
+    if isinstance(snapshot, str) or isinstance(snapshot, (int, float, bool)):
+        return ""
+    if isinstance(snapshot, dict):
+        for k in ("reasoning", "reasoning_content", "reasoning_text", "reason"):
+            v = snapshot.get(k)
+            if isinstance(v, str) and v.strip():
+                return v
+        for k in ("msgs", "messages", "history", "log", "turn", "result", "data", "snapshot"):
+            v = snapshot.get(k)
+            if isinstance(v, (dict, list)):
+                r = _snapshot_reasoning(v, depth + 1)
+                if r:
+                    return r
+        return ""
+    if isinstance(snapshot, list):
+        for item in reversed(snapshot):
+            if isinstance(item, dict):
+                for k in ("reasoning", "reasoning_content", "reasoning_text", "reason"):
+                    v = item.get(k)
+                    if isinstance(v, str) and v.strip():
+                        return v
+                r = _snapshot_reasoning(item, depth + 1)
+                if r:
+                    return r
+    return ""
+
+
+def finalize_turn_state(state, session_snapshot=None):
+    """Reconcile final say/text once (no duplication) and backfill reasoning."""
+    try:
+        if not isinstance(state, dict):
+            return state
+        text = str(state.get("text") or "")
+        say = str(state.get("say") or "")
+        if say and text and say != text:
+            final = say
+        elif say:
+            final = say
+        elif text:
+            final = text
+        else:
+            final = ""
+        if final:
+            state["say"] = final
+            state["text"] = final
+        else:
+            state["say"] = say
+        if not state.get("reasoning"):
+            r = _snapshot_reasoning(session_snapshot)
+            if r:
+                state["reasoning"] = r
+        return state
+    except Exception:
+        return state
+
+
+def _scrub_error(msg, token=""):
+    s = str(msg or "")
+    if token:
+        try:
+            s = s.replace(str(token), "***")
+        except Exception:
+            pass
+    return s[:400]
+
+
+def _stream_error_result(state, err, status=None):
+    err = _scrub_error(err)
+    if isinstance(state, dict):
+        state["error"] = err
+    out = {"ok": False, "state": state, "final": "", "error": err}
+    if status:
+        out["status"] = status
+    return out
+
+
+def _read_json_body(raw):
+    try:
+        if isinstance(raw, (bytes, bytearray)):
+            raw = bytes(raw).decode("utf-8", "replace")
+        return json.loads(str(raw or "").strip() or "{}")
+    except Exception:
+        return None
+
+
+def stream_chat_events(prompt, sid, model=None, agent_mode="build",
+                       token="", base="", timeout=600.0, on_event=None,
+                       max_steps=None):
+    """Single POST /chat_stream -> {ok, state, final, error?}.
+
+    Never auto-resubmits the prompt; HTTP 4xx/429 and pre-SSE JSON errors
+    return an error dict. Token is only sent in X-Token header and never
+    logged or included in errors.
+    """
+    state = new_turn_state()
+    base = base or os.environ.get("GAMA_HARNESS_URL") or DEFAULT_BASE
+    ok_b, err_b = validate_base_url(base)
+    if not ok_b:
+        return _stream_error_result(state, err_b)
+    payload = {
+        "text": prompt,
+        "sid": sid,
+        "mode": "plan" if str(agent_mode or "").strip().lower() == "plan" else "act",
+    }
+    if model:
+        payload["model"] = model
+    if max_steps is not None:
+        payload["max_steps"] = _as_int(max_steps, 0) or max_steps
+    url = str(base).rstrip("/") + "/chat_stream"
+    headers = {
+        "X-Token": token or "",
+        "Content-Type": "application/json",
+        "Accept": "text/event-stream",
+    }
+    try:
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+        resp = _stream_open(req, base, timeout)
+    except urllib.error.HTTPError as e:
+        status = getattr(e, "code", 0) or 0
+        raw = ""
+        try:
+            raw = e.read(MAX_TEXT) if hasattr(e, "read") else ""
+        except Exception:
+            raw = ""
+        obj = _read_json_body(raw)
+        msg = ""
+        if isinstance(obj, dict):
+            msg = str(obj.get("err") or obj.get("error") or obj.get("say") or "")
+        if not msg:
+            try:
+                raw_txt = bytes(raw).decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw or "")
+            except Exception:
+                raw_txt = ""
+            msg = str(getattr(e, "reason", "") or raw_txt or ("HTTP %s" % status))
+        return _stream_error_result(state, _scrub_error(msg, token), status=status)
+    except Exception as e:
+        return _stream_error_result(state, _scrub_error(str(e), token))
+
+    err = ""
+    events_count = 0
+    parser = SSEBlockParser()
+    deduper = SSEEventDeduper()
+
+    def process_blocks(blocks):
+        nonlocal err, events_count
+        for block in blocks or []:
+            ev = _sse_block_to_event(block)
+            if ev is None:
+                continue
+            if not deduper.accept(ev):
+                continue
+            events_count += 1
+            try:
+                if on_event is not None:
+                    on_event(ev)
+            except Exception:
+                pass
+            try:
+                reduce_turn_event(state, ev)
+            except Exception:
+                pass
+
+    try:
+        status = getattr(resp, "status", None)
+        if status is None:
+            status = getattr(resp, "code", 200)
+        ctype = ""
+        hdrs = getattr(resp, "headers", None)
+        if hdrs is not None:
+            try:
+                ctype = hdrs.get("Content-Type") or hdrs.get("content-type") or ""
+            except Exception:
+                ctype = ""
+        if status is not None and _as_int(status, 200) >= 400:
+            raw = ""
+            try:
+                raw = resp.read(MAX_TEXT)
+            except Exception:
+                raw = ""
+            obj = _read_json_body(raw)
+            msg = ""
+            if isinstance(obj, dict):
+                msg = str(obj.get("err") or obj.get("error") or obj.get("say") or "")
+            if not msg:
+                msg = "HTTP %s" % status
+            return _stream_error_result(state, _scrub_error(msg, token), status=_as_int(status, 0))
+        if ctype and "text/event-stream" not in str(ctype).lower():
+            raw = ""
+            try:
+                raw = resp.read(MAX_TEXT)
+            except Exception:
+                raw = ""
+            obj = _read_json_body(raw)
+            if isinstance(obj, dict):
+                if obj.get("ok") is False or obj.get("err") or obj.get("error"):
+                    msg = obj.get("err") or obj.get("error") or obj.get("say") or "stream error"
+                    return _stream_error_result(state, _scrub_error(msg, token), status=_as_int(status, 0) or None)
+                say = obj.get("say") or obj.get("answer") or obj.get("text")
+                if say:
+                    state["say"] = str(say)
+                    state["text"] = str(say)
+                    state["done"] = True
+                    finalize_turn_state(state)
+                    return {"ok": bool(obj.get("ok", True)), "state": state,
+                            "final": str(say)}
+            return _stream_error_result(
+                state, _scrub_error("non-sse HTTP %s" % status, token),
+                status=_as_int(status, 0) or None)
+        if hasattr(resp, "read1"):
+            while True:
+                try:
+                    chunk = resp.read1(4096)
+                except TypeError:
+                    chunk = resp.read(4096)
+                if not chunk:
+                    break
+                process_blocks(parser.feed(chunk))
+        elif hasattr(resp, "iter_lines"):
+            try:
+                iterator = resp.iter_lines()
+            except TypeError:
+                iterator = resp.iter_lines(decode_unicode=True)
+            for line in iterator:
+                if isinstance(line, (bytes, bytearray)):
+                    process_blocks(parser.feed(bytes(line) + b"\n"))
+                else:
+                    process_blocks(parser.feed(str(line) + "\n"))
+        else:
+            while True:
+                chunk = resp.read(4096)
+                if not chunk:
+                    break
+                process_blocks(parser.feed(chunk))
+        process_blocks(parser.flush())
+    except urllib.error.HTTPError as e:
+        status = getattr(e, "code", 0) or 0
+        raw = ""
+        try:
+            raw = e.read(MAX_TEXT) if hasattr(e, "read") else ""
+        except Exception:
+            raw = ""
+        obj = _read_json_body(raw)
+        msg = ""
+        if isinstance(obj, dict):
+            msg = str(obj.get("err") or obj.get("error") or "")
+        if not msg:
+            msg = str(getattr(e, "reason", "") or ("HTTP %s" % status))
+        err = _scrub_error(msg, token)
+    except Exception as e:
+        err = _scrub_error("read: %s" % str(e), token)
+    finally:
+        try:
+            resp.close()
+        except Exception:
+            pass
+
+    finalize_turn_state(state)
+    final = str(state.get("say") or state.get("text") or "")
+    if not err and state.get("error"):
+        err = str(state.get("error"))
+    if not err and events_count == 0:
+        err = "sse bez dogadjaja"
+    if err:
+        state["error"] = str(err)
+        return {"ok": False, "state": state, "final": final, "error": str(err)}
+    ok = bool(state.get("done")) or bool(final)
+    if ok:
+        return {"ok": True, "state": state, "final": final}
+    err = "stream bez odgovora"
+    state["error"] = err
+    return {"ok": False, "state": state, "final": final, "error": err}
 
 
 def stream_chat(prompt, sid, model=None, token="", base=DEFAULT_BASE,
@@ -963,21 +2193,107 @@ def approve_action(action, aid, sid, token="", base=DEFAULT_BASE):
 
 
 
-def _read_sids():
-    """Local session index from /tmp/gama_tui_sids.json (dict sid -> {ts,log})."""
+def state_dir():
+    """XDG state dir for TUI (GAMA_TUI_STATE_DIR > XDG_STATE_HOME > ~/.local/state)."""
+    env = os.environ.get("GAMA_TUI_STATE_DIR")
+    if env:
+        return env
+    xdg = os.environ.get("XDG_STATE_HOME")
+    if xdg:
+        base = xdg
+    else:
+        base = os.path.join(os.path.expanduser("~"), ".local", "state")
+    return os.path.join(base, "gama", "tui")
+
+
+def sids_path():
+    """Path to local session index (GAMA_TUI_SIDS > state_dir/sessions.json)."""
+    env = os.environ.get("GAMA_TUI_SIDS")
+    if env:
+        return env
+    return os.path.join(state_dir(), "sessions.json")
+
+
+def _write_sids_to(store, path):
+    tmp = ""
     try:
-        with open(SIDS_FILE, encoding="utf-8") as f:
-            d = json.load(f)
-        return d if isinstance(d, dict) else {}
+        p = str(path or "").strip()
+        if not p:
+            return False
+        d = os.path.dirname(p) or "."
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        try:
+            os.chmod(d, 0o700)
+        except Exception:
+            pass
+        tmp = "%s.tmp.%d.%d" % (p, os.getpid(), int(time.time() * 1000000))
+        data = json.dumps(store, ensure_ascii=False)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(data)
+                try:
+                    f.flush()
+                    os.fsync(f.fileno())
+                except Exception:
+                    pass
+        except Exception:
+            try:
+                os.unlink(tmp)
+            except Exception:
+                pass
+            raise
+        try:
+            os.chmod(tmp, 0o600)
+        except Exception:
+            pass
+        os.replace(tmp, p)
+        try:
+            os.chmod(p, 0o600)
+        except Exception:
+            pass
+        return True
     except Exception:
-        return {}
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except Exception:
+                pass
+        return False
+
+
+def _read_sids():
+    """Local session index (dict sid -> {ts,log}); migrates legacy /tmp index once."""
+    try:
+        p = sids_path()
+    except Exception:
+        p = SIDS_FILE
+    if p and os.path.exists(p):
+        try:
+            with open(p, encoding="utf-8") as f:
+                d = json.load(f)
+            return d if isinstance(d, dict) else {}
+        except Exception:
+            return {}
+    legacy = globals().get("SIDS_FILE") or "/tmp/gama_tui_sids.json"
+    if legacy and os.path.exists(legacy):
+        try:
+            with open(legacy, encoding="utf-8") as f:
+                d = json.load(f)
+            if isinstance(d, dict):
+                try:
+                    _write_sids_to(d, p)
+                except Exception:
+                    pass
+                return d
+        except Exception:
+            pass
+    return {}
 
 
 def _write_sids(store):
     try:
-        with open(SIDS_FILE, "w", encoding="utf-8") as f:
-            json.dump(store, f, ensure_ascii=False)
-        return True
+        return _write_sids_to(store, sids_path())
     except Exception:
         return False
 
@@ -1165,6 +2481,9 @@ class App:
         self.cost = None
         self.turn_start = None
         self.elapsed_s = None
+        self.turn_state = None
+        self._turn_seen = set()
+        self._last_stream_error = ""
         self.palette_open = False
         self.palette_idx = 0
         self.palette_filter = ""
@@ -1194,7 +2513,7 @@ class App:
             self.ctx_pct = ctx_pct
         if cost is not None:
             self.cost = cost
-        if self.turn_start is not None:
+        if getattr(self, "turn_start", None) is not None:
             self.elapsed_s = max(0, int(time.time() - self.turn_start))
         return render_statusline(self.status_state(), "concise")
 
@@ -1579,22 +2898,195 @@ class App:
 
 
     def worker(self, text):
-        def on_chunk(piece):
-            self.q.put(("chunk", piece))
+        """Single stream_chat_events POST per send (no duplicate chat() fallback)."""
+        def on_event(ev):
+            self.q.put(("sse", ev))
 
+        pm = str(getattr(self, "permission_mode", "") or "").strip().lower()
+        agent_mode = "plan" if pm == "plan" else "build"
         try:
-            r = stream_chat(text, self.sid, model=self.model or None,
-                            token=self.token, base=self.base, on_chunk=on_chunk)
+            r = stream_chat_events(
+                text, getattr(self, "sid", ""),
+                model=(getattr(self, "model", None) or None),
+                agent_mode=agent_mode,
+                token=getattr(self, "token", ""),
+                base=getattr(self, "base", ""),
+                on_event=on_event,
+            )
         except Exception as e:
-            r = {"ok": False, "say": "greška: %s" % e, "streamed": False}
-        if r.get("streamed"):
-            self.q.put(("done", ""))
+            msg = "greška: %s" % e
+            self.q.put(("error", msg))
+            self.q.put(("turn_done", {"ok": False, "state": new_turn_state(),
+                                      "final": "", "error": msg}))
             return
-        say = r.get("say") or ""
-        if not say:
-            c = chat(text, self.sid, model=self.model or None, token=self.token, base=self.base)
-            say = c.get("say") or ""
-        self.q.put(("reply", say))
+        if not isinstance(r, dict):
+            r = {"ok": False, "state": new_turn_state(), "final": "",
+                 "error": "invalid response"}
+        err = r.get("error")
+        if err or r.get("ok") is False:
+            self.q.put(("error", str(err or "stream error")))
+        self.q.put(("turn_done", r))
+
+    def _turn_seen_set(self):
+        s = getattr(self, "_turn_seen", None)
+        if not isinstance(s, set):
+            s = set()
+            self._turn_seen = s
+        return s
+
+    def _apply_turn_event(self, ev):
+        """Reduce one SSE event into current turn state and add minimal summary lines."""
+        if not isinstance(ev, dict):
+            return False
+        state = getattr(self, "turn_state", None)
+        if not isinstance(state, dict):
+            state = new_turn_state()
+            self.turn_state = state
+        prev_tools = set((state.get("tools") or {}).keys()) if isinstance(state.get("tools"), dict) else set()
+        handled = reduce_turn_event(state, ev)
+        try:
+            self.stream_text = str(state.get("text") or "")[-STREAM_CAP:]
+        except Exception:
+            pass
+        try:
+            t = _norm_event_type(ev)
+            if t in ("tool", "tool_call", "tool_use", "toolevent"):
+                name = _tool_name(ev) or "tool"
+                tid = str(ev.get("id") or "").strip()
+                key = tid or name
+                if key not in prev_tools and ("tool:" + key) not in self._turn_seen_set():
+                    self._turn_seen_set().add("tool:" + key)
+                    self.add("[tool] %s" % name)
+            elif t == "tool_result":
+                name = _tool_name(ev) or "tool"
+                ok = ev.get("ok") if ev.get("ok") is not None else True
+                ms = _as_int(ev.get("ms", ev.get("duration_ms", 0)))
+                self.add("[tool] %s %s %sms" % (name, "ok" if ok else "error", ms))
+                tx = str(ev.get("text") or "").strip()
+                if tx and not ok:
+                    self.add("  " + truncate(tx.splitlines()[0], 160))
+            elif t in ("reason", "gama_reason", "reasoning", "thinking", "reason_delta"):
+                if "reason" not in self._turn_seen_set():
+                    self._turn_seen_set().add("reason")
+                    self.add("[reasoning] " + truncate(str(ev.get("text") or ""), 200))
+            elif t in ("diff", "gama_diff"):
+                path = str(ev.get("path") or ev.get("file") or "?")
+                self.add("[diff] %s +%s -%s" % (
+                    path, _as_int(ev.get("added")), _as_int(ev.get("removed"))))
+            elif t == "edit_pending":
+                self.add("[pending] %s" % (ev.get("path") or ev.get("id") or "edit"))
+            elif t == "diag":
+                cnt = ev.get("count")
+                self.add("[diag] %s%s" % (
+                    ev.get("file") or ev.get("path") or "?",
+                    (" " + str(cnt)) if cnt is not None else ""))
+            elif t == "phase":
+                ph = str(state.get("phase") or "")
+                key = "phase:" + ph
+                if ph and key not in self._turn_seen_set():
+                    self._turn_seen_set().add(key)
+                    self.add("[phase] " + ph)
+            elif t == "error":
+                self._show_turn_error(ev)
+        except Exception:
+            pass
+        return handled
+
+    def _show_turn_error(self, val):
+        if isinstance(val, dict):
+            msg = val.get("error") or val.get("err") or val.get("message") or ""
+        else:
+            msg = val
+        msg = str(msg or "greska").strip() or "greska"
+        if msg == getattr(self, "_last_stream_error", ""):
+            return
+        self._last_stream_error = msg
+        self.add("[greska] " + truncate(msg, 400))
+
+    def _finish_turn(self, stdscr=None, result=None, commit_final=True):
+        state = getattr(self, "turn_state", None)
+        res_state = result.get("state") if isinstance(result, dict) else None
+        if isinstance(res_state, dict):
+            state = res_state
+        if isinstance(state, dict):
+            finalize_turn_state(state)
+            self.turn_state = state
+        final = ""
+        if isinstance(result, dict):
+            final = str(result.get("final") or "")
+            if not final and isinstance(result.get("state"), dict):
+                st = result["state"]
+                final = str(st.get("say") or st.get("text") or "")
+        if not final and isinstance(state, dict):
+            final = str(state.get("say") or state.get("text") or "")
+        if commit_final:
+            lines = getattr(self, "lines", None)
+            stream_text = str(getattr(self, "stream_text", "") or "")
+            if final:
+                if not (isinstance(lines, list) and lines and lines[-1] == final):
+                    self.add(final)
+            elif stream_text:
+                self.add(stream_text)
+            self.stream_text = ""
+        self.busy = False
+        try:
+            self._persist_sid()
+        except Exception:
+            pass
+        ctx = state.get("ctx_pct") if isinstance(state, dict) else None
+        cost = state.get("cost_usd") if isinstance(state, dict) else None
+        try:
+            self.update_statusline(ctx_pct=ctx, cost=cost)
+        except Exception:
+            pass
+        if isinstance(result, dict) and result.get("error"):
+            self._show_turn_error(result.get("error"))
+        try:
+            self._maybe_beep(stdscr)
+        except Exception:
+            pass
+
+    def _drain_queue(self, stdscr=None):
+        q = getattr(self, "q", None)
+        if q is None:
+            return
+        try:
+            while True:
+                try:
+                    kind, val = q.get_nowait()
+                except Exception:
+                    break
+                if kind == "chunk":
+                    self.stream_text = str(getattr(self, "stream_text", "") or "") + str(val or "")
+                elif kind == "sse":
+                    self._apply_turn_event(val)
+                elif kind == "done":
+                    if getattr(self, "stream_text", ""):
+                        self.add(self.stream_text)
+                    self.stream_text = ""
+                    self._finish_turn(stdscr, None, commit_final=False)
+                elif kind == "reply":
+                    if getattr(self, "stream_text", ""):
+                        self.add(self.stream_text)
+                        self.stream_text = ""
+                    self.add(val)
+                    self._finish_turn(stdscr, None, commit_final=False)
+                elif kind == "turn_done":
+                    self._finish_turn(stdscr, val)
+                elif kind == "error":
+                    self._show_turn_error(val)
+                    self.busy = False
+                elif kind == "status":
+                    if isinstance(val, dict):
+                        try:
+                            self.update_statusline(ctx_pct=val.get("ctx_pct"),
+                                                   cost=val.get("cost"))
+                        except Exception:
+                            pass
+        except queue.Empty:
+            pass
+        except Exception:
+            pass
 
     def _draw_overlay(self, stdscr, title, rows, selected=-1):
         """Modal overlay (palette/help) over content; no innerHTML equivalent."""
@@ -1762,31 +3254,8 @@ class App:
                     stdscr.clear()
                 except curses.error:
                     pass
+            self._drain_queue(stdscr)
             self.draw(stdscr)
-            try:
-                while True:
-                    kind, val = self.q.get_nowait()
-                    if kind == "chunk":
-                        self.stream_text += str(val or "")
-                    elif kind == "done":
-                        if self.stream_text:
-                            self.add(self.stream_text)
-                        self.stream_text = ""
-                        self.busy = False
-                        self._persist_sid()
-                        self.update_statusline()
-                        self._maybe_beep(stdscr)
-                    elif kind == "reply":
-                        if self.stream_text:
-                            self.add(self.stream_text)
-                            self.stream_text = ""
-                        self.add(val)
-                        self.busy = False
-                        self._persist_sid()
-                        self.update_statusline()
-                        self._maybe_beep(stdscr)
-            except queue.Empty:
-                pass
             try:
                 ch = stdscr.get_wch()
             except Exception:
@@ -1856,6 +3325,10 @@ class App:
                     elif not self.busy:
                         self.busy = True
                         self.turn_start = time.time()
+                        self.turn_state = new_turn_state()
+                        self._turn_seen = set()
+                        self._last_stream_error = ""
+                        self.stream_text = ""
                         threading.Thread(target=self.worker, args=(text,), daemon=True).start()
                 else:
                     self.hist_idx = len(self.history)

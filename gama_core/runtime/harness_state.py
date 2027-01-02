@@ -906,6 +906,7 @@ _STREAM_OK_UNSCOPED = {"gama", "gama_status", "status", "ping", "gama_hello", "g
 _STREAM_STRIP_KEYS = {"output", "stdout", "stderr", "command", "cmd", "arguments", "args", "rawInput"}
 
 _STREAM_UI_TYPES = {"tool_call", "tool_result", "phase", "edit_pending", "subagent_start", "subagent_done", "tool_progress", "tool_output", "provider_stream", "step_receipt", "compaction"}  # UI_EVENTS_V1: strukturirani UI eventi
+_STREAM_UI_TYPES.add("diag")  # BATCH173: LSP/auto diagnostics UI event
 
 _STREAM_SID_MAP = {}
 
