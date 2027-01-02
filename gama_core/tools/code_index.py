@@ -60,11 +60,21 @@ def _code_index(harness, args):
                              for h in (_hits or [])[:5])
             return {"ok": True, "text": _txt, "results": list(_hits or []), "modes": ["lexical"],
                     "root": _dpath}
+        import inspect as _inspect
+        def _ci_call_root(_fn, *args, **kw):
+            try:
+                _p = _inspect.signature(_fn).parameters
+                if "root" in _p or any(x.kind == _inspect.Parameter.VAR_KEYWORD for x in _p.values()):
+                    kw["root"] = _dpath
+            except Exception:
+                pass
+            return _fn(*args, **kw)
         if act == "stats":
-            return _ci.stats(a.get("db"))
+            return _ci_call_root(_ci.stats, a.get("db"))
         if act == "prune":
-            return _ci.prune(a.get("db"), keep_files=int(a.get("keep_files") or 0),
-                             max_db_mb=int(a.get("max_db_mb") or 200))
+            return _ci_call_root(_ci.prune, a.get("db"),
+                                 keep_files=int(a.get("keep_files") or 0),
+                                 max_db_mb=int(a.get("max_db_mb") or 200))
         return {"ok": False, "err": "unknown action: %s" % act}
     except Exception as e:
         return {"ok": False, "err": "code_index: %s" % str(e)[:200]}

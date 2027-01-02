@@ -37,6 +37,7 @@ Does NOT touch gama_harness.py.
 import atexit
 import contextlib
 import fnmatch
+import hashlib
 import json
 import math
 import os
@@ -50,6 +51,35 @@ import urllib.request
 from urllib.parse import urlsplit
 
 DB_PATH = os.environ.get("GAMA_CODEINDEX_DB", "/var/lib/gama/codeindex.db")
+_DEFAULT_PER_REPO_DIR = "/var/lib/gama/codeindex"
+
+
+def _env_truthy(name):
+    return str(os.environ.get(name) or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def resolve_db_path(root=None, db_path=None):
+    """Resolve code-index DB path.
+
+    Precedence: explicit db_path -> GAMA_CODEINDEX_DB -> per-repo DB
+    (GAMA_CODEINDEX_DIR set or GAMA_CODEINDEX_PER_REPO=1; dir/sha1(realpath(root))[:16].db)
+    -> legacy DB_PATH (which captures GAMA_CODEINDEX_DB at import time). The index is a
+    disposable cache: switching to per-repo starts empty until the next index_repo."""
+    if db_path:
+        return str(db_path)
+    if root and (_env_truthy("GAMA_CODEINDEX_PER_REPO") or str(os.environ.get("GAMA_CODEINDEX_DIR") or "").strip()):
+        try:
+            root_abs = os.path.abspath(str(root))
+            try:
+                key = os.path.realpath(root_abs)
+            except Exception:
+                key = root_abs
+            h = hashlib.sha1(key.encode("utf-8", "replace")).hexdigest()[:16]
+            base = str(os.environ.get("GAMA_CODEINDEX_DIR") or "").strip() or _DEFAULT_PER_REPO_DIR
+            return os.path.join(os.path.abspath(os.path.expanduser(base)), h + ".db")
+        except Exception:
+            pass
+    return DB_PATH
 EMBED_URL = os.environ.get("GAMA_CODEINDEX_EMBED_URL", "http://127.0.0.1:8064/embed")
 EMBED_TIMEOUT = float(os.environ.get("GAMA_CODEINDEX_EMBED_TIMEOUT", "10"))
 EMBED_BATCH = 32
@@ -87,6 +117,13 @@ _TOKEN = re.compile(r"\w{3,}", re.UNICODE)
 
 # --------------------------------------------------------------------- db ----
 SQLITE_MAGIC = b"SQLite format 3\x00"
+
+
+def _canon_root(path):
+    try:
+        return os.path.realpath(os.path.abspath(str(path)))
+    except Exception:
+        return os.path.abspath(str(path))
 
 
 def _looks_like_sqlite(path):
@@ -598,12 +635,13 @@ def index_repo(path, max_files=None, db_path=None, embed_url=None):
     and a new index is created (the index is a cache); never throws."""
     if path is None or (isinstance(path, str) and not path.strip()):
         return {"ok": False, "err": "path is required"}
-    root = os.path.abspath(path)
+    root = _canon_root(path)
     url = embed_url or EMBED_URL
     limit = _resolve_max_files(max_files)
+    db = resolve_db_path(root, db_path)
     with _WRITE_LOCK:
         try:
-            conn, quarantined = _connect_ex(db_path)
+            conn, quarantined = _connect_ex(db)
             try:
                 forced = _forced_mode()
                 if forced == "lexical":
@@ -659,7 +697,7 @@ def index_repo(path, max_files=None, db_path=None, embed_url=None):
                 "removed": n_removed,
                 "chunks": total,
                 "mode": mode,
-                "db": db_path or DB_PATH,
+                "db": db,
                 "max_files": limit,
                 "capped": capped,
             }
@@ -677,13 +715,14 @@ def update_file(path, db_path=None, embed_url=None, root=None):
     """Incrementally update/delete the index entry for one file (fail-open)."""
     if not isinstance(path, str) or not path.strip():
         return {"ok": False, "err": "path is required"}
-    absf = os.path.abspath(path)
-    db = db_path or DB_PATH
-    if os.path.islink(absf):
-        return {"ok": False, "err": "symlink skipped", "file": absf}
+    raw_abs = os.path.abspath(path)
+    if os.path.islink(raw_abs):
+        return {"ok": False, "err": "symlink skipped", "file": raw_abs}
+    absf = os.path.realpath(raw_abs)
+    db = resolve_db_path(root, db_path)
     root_abs = None
     if root is not None and str(root).strip():
-        root_abs = os.path.abspath(str(root))
+        root_abs = _canon_root(str(root))
         try:
             rp = os.path.realpath(absf)
             rr = os.path.realpath(root_abs)
@@ -779,11 +818,11 @@ def ensure_fresh(root, interval_s=60, db_path=None, embed_url=None, max_files=No
     """Refresh the index only when missing/stale; fast path uses meta only."""
     if not isinstance(root, str) or not root.strip():
         return {"ok": False, "err": "path is required", "refreshed": False}
-    root_abs = os.path.abspath(root)
+    root_abs = _canon_root(root)
     if not os.path.isdir(root_abs):
         return {"ok": False, "err": "path is not a directory", "refreshed": False,
                 "root": root_abs}
-    db = db_path or DB_PATH
+    db = resolve_db_path(root_abs, db_path)
     try:
         interval = max(0.0, float(interval_s))
     except Exception:
@@ -859,7 +898,7 @@ def start_watcher(root, interval_s=None, db_path=None, max_files=None, force=Fal
     if not isinstance(root, str) or not root.strip():
         return {"ok": False, "enabled": True, "running": False, "started": False,
                 "err": "path is required"}
-    root_abs = os.path.abspath(root)
+    root_abs = _canon_root(root)
     try:
         root_real = os.path.realpath(root_abs)
     except Exception:
@@ -875,7 +914,7 @@ def start_watcher(root, interval_s=None, db_path=None, max_files=None, force=Fal
     except Exception:
         _max_w = 8
     interval = _watch_interval(interval_s)
-    db = os.path.abspath(db_path or DB_PATH)
+    db = os.path.abspath(resolve_db_path(root_abs, db_path))
     key = (root_abs, db)
     with _WATCH_LOCK:
         ent = _WATCHERS.get(key)
@@ -918,7 +957,7 @@ def start_watcher(root, interval_s=None, db_path=None, max_files=None, force=Fal
 
 def stop_watcher(root=None, timeout=5.0):
     """Stop matching watcher thread(s) and wait briefly; idempotent."""
-    root_abs = os.path.abspath(root) if root is not None and str(root).strip() else None
+    root_abs = _canon_root(root) if root is not None and str(root).strip() else None
     try:
         tmo = max(0.05, float(timeout))
     except Exception:
@@ -947,7 +986,7 @@ def stop_watcher(root=None, timeout=5.0):
 
 
 def watcher_status(root=None):
-    root_abs = os.path.abspath(root) if root is not None and str(root).strip() else None
+    root_abs = _canon_root(root) if root is not None and str(root).strip() else None
     with _WATCH_LOCK:
         rows = []
         for (r, db), ent in _WATCHERS.items():
@@ -1049,10 +1088,11 @@ def search(path, query, k=10, db_path=None, include=None, exclude=None,
     sym = (symbol or "").strip().lower() or None
     t0 = time.monotonic()
     deadline_s = max(0.0, float(deadline_ms or 0.0)) / 1000.0
-    root = os.path.abspath(path) if path else None
+    root = _canon_root(path) if path else None
+    _resolved_db = resolve_db_path(root, db_path)
     try:
         if read_only:
-            db = db_path or DB_PATH
+            db = _resolved_db
             if not os.path.isfile(db) or os.path.islink(db):
                 return []
             try:
@@ -1064,7 +1104,7 @@ def search(path, query, k=10, db_path=None, include=None, exclude=None,
             conn = _connect_readonly(db, timeout=max(0.01, _rwt))
             close_it = conn
         else:
-            conn, _ = _connect_ex(db_path)
+            conn, _ = _connect_ex(_resolved_db)
             close_it = conn
         try:
             if read_only:
@@ -1162,11 +1202,11 @@ def _meta_float(raw, default=0.0):
         return default
 
 
-def stats(db_path=None):
+def stats(db_path=None, root=None):
     """Index statistics: {ok, chunks, files, db_bytes, mode, indexed_at,
     age_s, missing_on_disk, root[, recovered, quarantined]}. A corrupted DB
     is moved and reported as empty."""
-    db = db_path or DB_PATH
+    db = resolve_db_path(root, db_path)
     mode = _forced_mode() or "lexical"
     try:
         if not os.path.exists(db):
@@ -1219,14 +1259,14 @@ def stats(db_path=None):
         return {"ok": False, "err": f"{type(e).__name__}: {e}"}
 
 
-def prune(db_path=None, keep_files=0, max_db_mb=200):
+def prune(db_path=None, keep_files=0, max_db_mb=200, root=None):
     """Remove chunks of files that no longer exist on disk; VACUUM per limit.
 
     keep_files: how many most recent MISSING files (by mtime) to keep anyway.
     Deletes ONLY rows in the index — never files on disk.
     Returns {ok, removed_chunks, vacuumed, db_bytes}.
     """
-    db = db_path or DB_PATH
+    db = resolve_db_path(root, db_path)
     if not os.path.exists(db):
         return {"ok": True, "removed_chunks": 0, "vacuumed": False, "db_bytes": 0}
     removed = 0
@@ -1288,10 +1328,12 @@ def _cli(argv):
 
     sp = sub.add_parser("stats", help="statistika indeksa")
     sp.add_argument("--db")
+    sp.add_argument("--path")
     sp.add_argument("--json", action="store_true")
 
     pp = sub.add_parser("prune", help="ocisti nestale fajlove / VACUUM")
     pp.add_argument("--db")
+    pp.add_argument("--path")
     pp.add_argument("--keep", type=int, default=0)
     pp.add_argument("--max-mb", type=float, default=200.0)
     pp.add_argument("--json", action="store_true")
@@ -1308,11 +1350,11 @@ def _cli(argv):
 
     args = ap.parse_args(argv)
     if args.cmd == "stats":
-        res = stats(db_path=args.db)
+        res = stats(db_path=args.db, root=args.path)
         _emit(res, args.json)
         return 0 if res.get("ok") else 1
     if args.cmd == "prune":
-        res = prune(db_path=args.db, keep_files=args.keep, max_db_mb=args.max_mb)
+        res = prune(db_path=args.db, keep_files=args.keep, max_db_mb=args.max_mb, root=args.path)
         _emit(res, args.json)
         return 0 if res.get("ok") else 1
     if args.cmd == "search":

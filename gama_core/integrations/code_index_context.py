@@ -30,14 +30,23 @@ def _clamp_float(value, lo, hi):
     return max(lo, min(hi, v))
 
 
-def _db_path_for(db_path=None):
+def _db_path_for(db_path=None, proj=None):
     if db_path:
         return str(db_path)
-    env = os.environ.get("GAMA_CODEINDEX_DB")
-    if env and str(env).strip():
-        return str(env).strip()
+    _per_repo = bool(str(os.environ.get("GAMA_CODEINDEX_DIR") or "").strip()
+                     or str(os.environ.get("GAMA_CODEINDEX_PER_REPO") or "").strip().lower()
+                     in ("1", "true", "yes", "on"))
+    if not _per_repo:
+        env = os.environ.get("GAMA_CODEINDEX_DB")
+        if env and str(env).strip():
+            return str(env).strip()
     try:
         import gama_codeindex as _ci
+        _res = getattr(_ci, "resolve_db_path", None)
+        if callable(_res):
+            out = str(_res(proj, None) or "")
+            if out:
+                return out
         return str(getattr(_ci, "DB_PATH", "") or "")
     except Exception:
         return ""
@@ -77,7 +86,7 @@ def build_code_index_context(proj, query, db_path=None, k=None, max_chars=None,
             cap = max(200, min(2000, int(max_chars)))
         scan = _env_int("GAMA_CODEINDEX_CTX_SCAN", 3000, 100, 10000)
         timeout_ms = _env_int("GAMA_CODEINDEX_CTX_TIMEOUT_MS", 150, 50, 1000)
-        db = _db_path_for(db_path)
+        db = _db_path_for(db_path, proj=root_abs)
         if not db or not os.path.isfile(db) or os.path.islink(db):
             return ""
         try:
