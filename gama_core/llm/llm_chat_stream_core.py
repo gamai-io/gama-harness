@@ -1,9 +1,10 @@
 """Extracted from gama_harness (_llm_chat_stream_core) into gama_core.llm.llm_chat_stream_core; live harness context resolved at call time."""
 from gama_core.llm.cache_telemetry import optional_cache_fields
 from gama_core.llm.context_overflow import is_overflow, recover
+from gama_core.llm import route_trace as _route_trace
 
 
-def _llm_chat_stream_core(harness, messages, tools=None, tool_choice=None, model=None, timeout=65, on_content=None, on_reason=None, temperature=None, seed=None):
+def _llm_chat_stream_core_impl(harness, messages, tools=None, tool_choice=None, model=None, timeout=65, on_content=None, on_reason=None, temperature=None, seed=None):
     """STREAM_LLM_V1: same as llm_chat but with stream=True — deltas go live via callbacks
     (on_content/on_reason), and tool_calls are accumulated from SSE deltas. Returns same shape as llm_chat."""
     h = harness
@@ -87,6 +88,16 @@ def _llm_chat_stream_core(harness, messages, tools=None, tool_choice=None, model
             pass
     if requests is None:
         return {"ok": False, "err": "requests is not installed"}
+    _rt_start = time.time()
+    _rt_hard_cap = None
+    try:
+        _hd_env = str(os.environ.get("GAMA_LLM_HARD_DEADLINE", "") or "").strip()
+        if _hd_env:
+            _hd_v = float(_hd_env)
+            if _hd_v > 0:
+                _rt_hard_cap = _hd_v
+    except Exception:
+        _rt_hard_cap = None
     try:
         _bpc = _budget_precheck(messages, tools=tools, model=model,
                                 sid=(_CUR_SID_V.get() or None))
@@ -143,9 +154,12 @@ def _llm_chat_stream_core(harness, messages, tools=None, tool_choice=None, model
         if _rm2:
             log("MODELS_MAP_STREAM_V1: %s -> %s (%s)" % (
                 str(model)[:80], _rm2.get("model"), str(_rm2.get("base"))[:60]))
+            _mm_to = timeout
+            if _rt_hard_cap is not None:
+                _mm_to = max(0.05, min(float(timeout or 65), _rt_hard_cap))
             _mmr = _models_map_stream_once(
                 _rm2, str(model), messages, tools=tools, tool_choice=tool_choice,
-                timeout=timeout, on_content=on_content, on_reason=on_reason,
+                timeout=_mm_to, on_content=on_content, on_reason=on_reason,
                 temperature=temperature, seed=seed)
             _mm_transient = False
             if isinstance(_mmr, dict) and not _mmr.get("ok"):
@@ -185,8 +199,96 @@ def _llm_chat_stream_core(harness, messages, tools=None, tool_choice=None, model
         _max_s = float(os.environ.get("GAMA_LLM_MAX_STREAM_S", "1800") or 1800.0)
     except Exception:
         _max_s = 1800.0
-    _DL2 = time.time() + max(_tmo_llm, _max_s)  # STREAM_OVERALL_DEADLINE_V1 (idle timeout is below)
+    _dl2_base = max(_tmo_llm, _max_s)
+    if _rt_hard_cap is not None:
+        _dl2_base = min(_dl2_base, _rt_hard_cap)
+    _DL2 = _rt_start + _dl2_base  # STREAM_OVERALL_DEADLINE_V1 + hard-deadline env cap
     _sid_stream = str(_CUR_SID_V.get() or "")
+    _rt_prev = [None]
+    def _rt_retry_max2():
+        for _en in ("GAMA_PROV_RETRIES", "GAMA_LLM_RETRIES"):
+            _ev = os.environ.get(_en)
+            if _ev is not None and str(_ev).strip() != "":
+                try:
+                    return max(0, min(3, int(float(_ev))))
+                except Exception:
+                    pass
+        try:
+            return max(0, min(3, int(_prov_retry_attempts())))
+        except Exception:
+            return 1
+    def _rt_retry_delay2(_base, _attempt, _left):
+        try:
+            _d = float(_base or 0.0)
+        except Exception:
+            _d = 0.0
+        try:
+            _left_v = max(0.0, float(_left))
+        except Exception:
+            _left_v = 0.0
+        _jit_on = str(os.environ.get("GAMA_LLM_RETRY_JITTER", "1")).strip().lower() not in ("0", "false", "off", "no")
+        try:
+            _jf = float(os.environ.get("GAMA_LLM_RETRY_JITTER_FACTOR", "0.25") or 0.25)
+            _jf = max(0.0, min(1.0, _jf))
+        except Exception:
+            _jf = 0.25
+        if _jit_on and _jf > 0 and _d > 0:
+            try:
+                _ai = max(0, int(_attempt))
+            except Exception:
+                _ai = 0
+            _frac = 0.08 + 0.92 * min(1.0, float(_ai) / 3.0)
+            _d = _d * (1.0 + _jf * _frac)
+        return max(0.0, min(_d, _left_v))
+    def _rt_sleep2(_sec):
+        try:
+            _s = max(0.0, float(_sec or 0.0))
+        except Exception:
+            _s = 0.0
+        if str(os.environ.get("GAMA_LLM_RETRY_SLEEP", "1")).strip().lower() in ("0", "false", "off", "no"):
+            _s = 0.0
+        try:
+            time.sleep(_s)
+        except Exception:
+            pass
+    def _rt_post_stream(url, body, headers, to, stage, provider, model):
+        _t_att = time.time()
+        try:
+            _resp = _llm_post_stream(url, body, headers, to)
+        except Exception as _pe:
+            _st_e = None
+            try:
+                _st_e = int(getattr(getattr(_pe, "response", None), "status_code", 0) or
+                            getattr(_pe, "status_code", 0) or 0) or None
+            except Exception:
+                _st_e = None
+            _route_trace.record_attempt(provider=provider, model=model, ok=False,
+                                        status=_st_e, reason=str(_pe),
+                                        latency_ms=int((time.time() - _t_att) * 1000),
+                                        fallback_from=_rt_prev[0], stage=stage)
+            _rt_prev[0] = provider
+            try:
+                setattr(_pe, "_gama_rt_recorded", True)
+            except Exception:
+                pass
+            raise
+        _code_r = int(getattr(_resp, "status_code", 200) or 200)
+        _rsn_r = ""
+        if _code_r >= 400:
+            try:
+                _rsn_r = "HTTP %s %s" % (_code_r, str(getattr(_resp, "text", "") or "")[:200])
+            except Exception:
+                _rsn_r = "HTTP %s" % _code_r
+        _route_trace.record_attempt(provider=provider, model=model, ok=(_code_r < 400),
+                                    status=_code_r, reason=_rsn_r,
+                                    latency_ms=int((time.time() - _t_att) * 1000),
+                                    fallback_from=_rt_prev[0], stage=stage)
+        _rt_prev[0] = provider
+        try:
+            setattr(_resp, "_gama_rt_recorded", True)
+        except Exception:
+            pass
+        return _resp
     try:
         import gama_provider_adapters as _PA
     except Exception:
@@ -221,7 +323,8 @@ def _llm_chat_stream_core(harness, messages, tools=None, tool_choice=None, model
                         "retry_after": int(max(1, _dead_rem2)),
                         "model": _free_mid, "provider": _pname}
             continue
-        if _DL2 - time.time() <= 2:
+        if _DL2 - time.time() <= 0.1:
+            last = "deadline (%ss) presjecen" % timeout
             break
         base = str(p.get("base") or "").rstrip("/")
         key = _resolve_provider_key(p.get("key"))
@@ -333,6 +436,8 @@ def _llm_chat_stream_core(harness, messages, tools=None, tool_choice=None, model
                 last = "native adapter build (%s): %s" % (m, str(_ae2)[:100])
                 continue
         _free_held = False
+        _rt_prov_lbl = _pname or base or "provider"
+        r = None
         try:
             if _is_free_call2:  # FREE_STABILITY_V1: 1 paralelan free stream + retry na 429/503
                 if not _free_sem_acquire(_FREE_SEM_WAIT):
@@ -341,9 +446,19 @@ def _llm_chat_stream_core(harness, messages, tools=None, tool_choice=None, model
                 _free_held = True
             _att = 0
             _paid_att2 = 0
+            _rtm_s2 = _rt_retry_max2()
             _read_to = max(float(timeout or 60), float(_idle_s) + 15.0, 180.0)
             while True:
-                r = _llm_post_stream(url, body, headers, (10, _read_to))
+                _rem_s = _DL2 - time.time()
+                if _rem_s <= 0.05:
+                    last = "deadline (%ss) presjecen" % timeout
+                    r = None
+                    break
+                _read_eff = max(0.05, min(_read_to, _rem_s))
+                _conn_eff = max(0.05, min(10.0, _rem_s))
+                _stage_s = "stream" if (_att == 0 and _paid_att2 == 0 and _ovf_att_s == 0) else "retry"
+                r = _rt_post_stream(url, body, headers, (_conn_eff, _read_eff), _stage_s,
+                                    _rt_prov_lbl, m)
                 _code = int(getattr(r, "status_code", 200) or 200)
                 if _code >= 400 and _ovf_att_s < _ovf_max_s:
                     try:
@@ -390,32 +505,44 @@ def _llm_chat_stream_core(harness, messages, tools=None, tool_choice=None, model
                         if float(_ra_sf) > _cap_sf:
                             break
                         _d_sf = max(_d_sf, float(_ra_sf))
+                    _left_sf = _DL2 - time.time() - 0.1
+                    if _left_sf <= 0.1:
+                        last = "deadline (%ss) presjecen" % timeout
+                        r = None
+                        break
+                    _slp_sf = max(0.05, _rt_retry_delay2(_d_sf, _att, _left_sf))
                     try:
-                        log("FREE_RETRY_V1: stream %s HTTP %s -> retry %.1fs" % (
-                            str(url)[:70], _code, _d_sf))
+                        log("FREE_RETRY_V1: stream %s HTTP %s -> retry %.1fs attempt=%d/%d" % (
+                            str(url)[:70], _code, _slp_sf, _att + 1,
+                            max(1, len(_FREE_RETRY_DELAYS))))
                     except Exception:
                         pass
-                    time.sleep(_d_sf)
+                    _rt_sleep2(_slp_sf)
                     _att += 1
                     continue
                 if ((not _is_free_call2) and _prov_retryable_status(_code)
-                        and _paid_att2 < _prov_retry_attempts()):
+                        and _paid_att2 < _rtm_s2):
                     _dly2 = _prov_backoff_delay(r, _paid_att2)
-                    _left2 = _DL2 - time.time() - 2.0
-                    if _left2 > 0.2:
+                    _left2 = _DL2 - time.time() - 0.1
+                    if _left2 > 0.1:
                         try:
                             r.close()
                         except Exception:
                             pass
+                        _slp2 = max(0.05, _rt_retry_delay2(_dly2, _paid_att2, _left2))
                         try:
-                            log("PROV_RETRY_V1: stream %s HTTP %s -> retry %.2fs" % (
-                                str(url)[:70], _code, min(_dly2, _left2)), "warn")
+                            log("PROV_RETRY_V1: stream %s HTTP %s -> retry %.2fs attempt=%d/%d" % (
+                                str(url)[:70], _code, _slp2, _paid_att2 + 1,
+                                max(1, _rtm_s2)), "warn")
                         except Exception:
                             pass
-                        time.sleep(max(0.05, min(_dly2, _left2)))
+                        _rt_sleep2(_slp2)
                         _paid_att2 += 1
                         continue
                 break
+            if r is None:
+                last = last or ("deadline (%ss) presjecen" % timeout)
+                continue
             try:
                 _active_resp_set(_sid_stream, r)
             except Exception:
@@ -456,7 +583,12 @@ def _llm_chat_stream_core(harness, messages, tools=None, tool_choice=None, model
                                 max_chars=int(os.environ.get("GAMA_LOCAL_RETRY_CHARS", "5000")))
                             _b2["max_tokens"] = min(int(_b2.get("max_tokens") or 512),
                                                     int(os.environ.get("GAMA_LOCAL_RETRY_MAX_TOKENS", "512")))
-                            _r2 = _llm_post_stream(url, _b2, headers, (10, timeout))
+                            _lc_rem = _DL2 - time.time()
+                            if _lc_rem <= 0.1:
+                                raise TimeoutError("deadline (%ss) presjecen" % timeout)
+                            _lc_to = max(0.05, min(float(timeout or 60), _lc_rem))
+                            _r2 = _rt_post_stream(url, _b2, headers, (max(0.05, min(10.0, _lc_rem)), _lc_to),
+                                                  "local_compact", _rt_prov_lbl, m)
                             if int(getattr(_r2, "status_code", 200) or 200) < 400:
                                 r = _r2
                                 log("LOCAL_COMPACT_RETRY_V1(stream): %s ok without tools/trimmed context" % str(m)[:50])
@@ -721,6 +853,10 @@ def _llm_chat_stream_core(harness, messages, tools=None, tool_choice=None, model
                 except Exception:
                     pass
             if _uerr:
+                try:
+                    _route_trace.mark_last_failure("stream error: %s" % str(_uerr)[:100])
+                except Exception:
+                    pass
                 if _is_free_call2:
                     DEAD_UNTIL[_dk2] = time.time() + 60
                     return {"ok": False, "err": _FREE_RATE_ERR, "free": True,
@@ -729,9 +865,17 @@ def _llm_chat_stream_core(harness, messages, tools=None, tool_choice=None, model
                 _stream_partial_reset()
                 continue
             if _dl_hit:
+                try:
+                    _route_trace.mark_last_failure("stream timeout")
+                except Exception:
+                    pass
                 _stream_partial_reset()
                 continue
             if not content and not tcs:
+                try:
+                    _route_trace.mark_last_failure("empty stream")
+                except Exception:
+                    pass
                 last = "prazan stream (%s)" % m
                 _stream_partial_reset()
                 continue
@@ -770,6 +914,26 @@ def _llm_chat_stream_core(harness, messages, tools=None, tool_choice=None, model
                 _res.update({"model": m, "free": True, "usage": _fu2})
             return _res
         except Exception as e:
+            try:
+                _rt_seen2 = bool(getattr(e, "_gama_rt_recorded", False))
+                if not _rt_seen2:
+                    _er_s = getattr(e, "response", None)
+                    if _er_s is not None:
+                        _rt_seen2 = bool(getattr(_er_s, "_gama_rt_recorded", False))
+                if not _rt_seen2:
+                    _st_x = None
+                    try:
+                        _st_x = int(getattr(getattr(e, "response", None), "status_code", 0) or
+                                    getattr(e, "status_code", 0) or 0) or None
+                    except Exception:
+                        _st_x = None
+                    _route_trace.record_attempt(provider=_rt_prov_lbl, model=m, ok=False,
+                                                status=_st_x, reason=str(e),
+                                                latency_ms=0, fallback_from=_rt_prev[0],
+                                                stage="stream_exc")
+                    _rt_prev[0] = _rt_prov_lbl
+            except Exception:
+                pass
             _prov_cooldown(_dk2, exc=e)  # STREAM_DEAD_MARK_V2: timeout/5xx -> cooldown
             last = "%s: %s" % (m, str(e)[:120])
             try:
@@ -807,3 +971,12 @@ def _llm_chat_stream_core(harness, messages, tools=None, tool_choice=None, model
             pass
     return {"ok": False, "err": "LLM stream error: %s" % (last or "no provider available")}
 
+
+def _llm_chat_stream_core(harness, messages, tools=None, tool_choice=None, model=None, timeout=65, on_content=None, on_reason=None, temperature=None, seed=None):
+    _route_trace.begin_request()
+    try:
+        return _llm_chat_stream_core_impl(harness, messages, tools=tools, tool_choice=tool_choice,
+                                          model=model, timeout=timeout, on_content=on_content,
+                                          on_reason=on_reason, temperature=temperature, seed=seed)
+    finally:
+        _route_trace.end_request(harness)

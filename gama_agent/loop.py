@@ -18,6 +18,7 @@ from .types import LoopBudget, TurnResult
 from . import verification
 from .context import compact_messages
 from gama_core.llm.context_overflow import is_overflow, recover
+from gama_core.agent.loop_guard import LoopGuard, loop_nudges_enabled
 try:
     import gama_cache_health as _cache_health
 except Exception:
@@ -783,8 +784,9 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
             _hi += 1
     messages.append({"role": "user", "content": str(text or "")})
     with contextlib.suppress(Exception):
-        if _hill_climb_applicable(text, hint, code_task=code_task, write_intent=write_intent,
-                                  read_task=read_task, plan_mode=plan_mode):
+        if (loop_nudges_enabled("hill_climb", code_task=code_task, model=model)
+                and _hill_climb_applicable(text, hint, code_task=code_task, write_intent=write_intent,
+                                           read_task=read_task, plan_mode=plan_mode)):
             messages.append({"role": "system", "content": _HILL_CLIMB_MSG})
             if emit:
                 with contextlib.suppress(Exception):
@@ -795,8 +797,9 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
     _tool_seq = 0
     _recent_verify_window = 6
     traj = []
-    _hist = []
     _failed_sig = {}
+    _failed_guard_sig = {}
+    _failed_guard_res = {}
     repairs = 0
     steps = tool_calls = 0
     t0 = time.time()
@@ -852,12 +855,8 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
 
     _saw_tool_timeout = False
     _deadline_nudged = False
-    _doom_events = 0
-    _doom_max = 2
-    try:
-        _doom_max = max(1, int(os.environ.get("GAMA_DOOM_MAX_NUDGES", "2") or 2))
-    except Exception:
-        _doom_max = 2
+    # LOOP_GUARD_V1 (batch 177 part B): pure per-turn doom-loop/repeated-error tracker.
+    _loop_guard = LoopGuard.from_env()
     _empty_events = 0
     _promise_events = 0
     # calls (fs_grep/fs_read/shell cat) with DIFFERENT arguments (various patterns) -> neither
@@ -915,6 +914,38 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                 res = _attach_score_events(res, _score_tracker.events,
                                            _score_tracker.summary())
         return res
+
+    def _guard_apply(_gdec, _nudge_list):
+        """LOOP_GUARD_V1: emit doom_loop event, collect nudge or build stop result."""
+        if _gdec is None:
+            return None
+        if getattr(_gdec, "action", "ok") in ("nudge", "stop"):
+            if emit:
+                with contextlib.suppress(Exception):
+                    emit("doom_loop", {
+                        "action": _gdec.action, "reason": _gdec.reason,
+                        "streak": _gdec.streak, "error_streak": _gdec.error_streak,
+                        "tool": _gdec.tool, "call": _gdec.call_sig,
+                        "result": _gdec.result_sig,
+                    })
+        if _gdec.stop:
+            _gans = _gdec.text or (
+                "Stopped (%s): no progress after repeated identical tool calls; "
+                "change the approach or arguments." % (_gdec.reason or "doom_loop"))
+            return _tres(
+                status="stopped", answer=_gans,
+                reason=_gdec.reason or "doom_loop",
+                gate=_gdec.reason or "doom_loop",
+                steps=steps + 1, tool_calls=tool_calls, trajectory=traj,
+                checkpoints=_ckpts,
+                usage={"wall_s": round(time.time() - t0, 2),
+                       "llm_s": round(_llm_s, 2), "tool_s": round(_tool_s, 2),
+                       "tokens": _tokens, "cost_usd": round(_cost, 6),
+                       "compacted": _compacted})
+        if _gdec.nudge and _gdec.text:
+            _nudge_list.append(_gdec.text)
+        return None
+
     _WRITE_TOOLS = ("fs_write", "fs_edit", "apply_patch", "multi_file_edit", "file_put", "write_file")
     _pg(b, phase="start", started_ts=t0, max_steps=int(b.max_steps), wall_s=float(b.wall_s),
         steps=0, tool_calls=0, last_content="", trajectory_tail=[], jobs=[],
@@ -1320,7 +1351,8 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
             _edited = any(str(t.get("tool") or "") in ("fs_write", "fs_edit", "apply_patch",
                                                        "multi_file_edit", "write_file") for t in traj)
             if (code_task and v.get("status") == "unverified" and _edited
-                    and repairs < int(getattr(b, "repair", 1))):
+                    and repairs < int(getattr(b, "repair", 1))
+                    and loop_nudges_enabled("verification", code_task=code_task, model=model)):
                 repairs += 1
                 messages.append({"role": "assistant", "content": content})
                 messages.append({"role": "system", "content":
@@ -1410,39 +1442,9 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                     except Exception:
                         pass
         steps += 1
-        # DOOM_LOOP_V1: isti tool+args 3x zaredom -> prekini (model se vrti)
-        _sig = repr([(str((c or {}).get("name")), (c or {}).get("args")) for c in calls])
-        _hist.append(_sig)
-        # spinning; window 6 with <=2 distinct signatures = doom.
-        _rep3 = (len(_hist) >= 8 and max(_hist[-8:].count(x) for x in set(_hist[-8:])) >= 3)
-        _doom_on = str(os.environ.get("GAMA_DOOM_LOOP", "1") or "1").strip().lower() not in ("0", "false", "off", "no")
-        _doom_win = max(6, int(os.environ.get("GAMA_DOOM_WINDOW", "10") or 10))
-        _doom_hit = bool(_doom_on and (
-            (len(_hist) >= 4 and len(set(_hist[-4:])) == 1) or
-            (len(_hist) >= _doom_win and len(set(_hist[-_doom_win:])) <= 2) or
-            (len(_hist) >= 10 and max(_hist[-10:].count(x) for x in set(_hist[-10:])) >= 4)))
-        if _doom_hit:
-            # DOOM_NUDGE_CODE_V1 (2026-12-18, analiza build-cython/password): kod write
-            if (code_task or write_intent) and _doom_events < _doom_max:
-                _doom_events += 1
-                steps += 1
-                # DOOM_HIST_CLEAR_V1: odbaceni tool poziv ne smije ostati u _hist i odmah
-                # re-activate doom on the next (corrected) model proposal.
-                _hist.clear()
-                messages.append({"role": "system", "content":
-                    "DOOM_LOOP_NUDGE: ponavljaš iste/<=2 različita tool poziva. Promijeni pristup, "
-                    "prestani ponavljati istu provjeru. Ako je zadnja provjera/test/compile pao, "
-                    "OTVORI/PREPRAVI fajl (fs_write/fs_edit) da otkloniš uzrok, pa tek onda ponovi "
-                    "provjeru. Ne šalji istu komandu bez izmjene i ne završavaj sa planom."})
-                if emit:
-                    try:
-                        emit("doom_nudge", {"n": _doom_events})
-                    except Exception:
-                        pass
-                continue
-            return _tres(status="unverified", answer=content,
-                              reason="looping tool calls (<=2 distinct in 6)", gate="doom_loop",
-                              steps=steps, tool_calls=tool_calls, trajectory=traj)
+        # LOOP_GUARD_V1 (batch 177 part B): identical-call doom detection moved into
+        # gama_core/agent/loop_guard.py and is updated per executed tool call below
+        # (so repeated calls with changing results are productive and never stopped).
         # TOOLCALL_FORMAT_V1 (2026-12-16): provajder (DeepSeek) trazi OpenAI format
         # {id,type:"function",function:{name,arguments:<json string>}}; ranije su isli
         # normalized dicts -> the second step was failing (fin=-, via=?) and the agent stopped without an edit.
@@ -1553,6 +1555,7 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
             except Exception:
                 _par_results = {}
         _conf_obs_this = []
+        _guard_nudges = []
         _step_score = None
         _step_had_test = False
         for _i, c in enumerate(calls):
@@ -1590,6 +1593,16 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                     if emit:
                         try: emit("tool", {"name": name, "ok": False})
                         except Exception: pass
+                    try:
+                        _gdec = _loop_guard.observe_fingerprints(
+                            _loop_guard.call_signature(name, args),
+                            _failed_guard_sig.get(_asig, ""),
+                            tool=name, result=_failed_guard_res.get(_asig))
+                        _gret = _guard_apply(_gdec, _guard_nudges)
+                        if _gret is not None:
+                            return _gret
+                    except Exception:
+                        pass
                     continue
             except Exception:
                 pass
@@ -1691,12 +1704,29 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                                                         or str(r.get("gate") or "") == "approval"))
                 if r.get("ok"):
                     _failed_sig.pop(_asig2, None)
+                    _failed_guard_sig.pop(_asig2, None)
+                    _failed_guard_res.pop(_asig2, None)
                     if name in _WRITE_TOOLS:
                         # REPEATED_FAILURE_RESET_V1: after a successful edit, retrying the
                         # same test/build command is a new attempt, not a repeated failure.
                         _failed_sig.clear()
+                        _failed_guard_sig.clear()
+                        _failed_guard_res.clear()
                 elif not _appr_r:
                     _failed_sig[_asig2] = str(r.get("error") or r.get("output") or "")[:300]
+                    try:
+                        _failed_guard_sig[_asig2] = _loop_guard.result_signature(r)
+                        _grc = r.get("rc")
+                        if _grc is None and isinstance(r.get("meta"), dict):
+                            _grc = r["meta"].get("rc")
+                        _failed_guard_res[_asig2] = {
+                            "ok": r.get("ok"),
+                            "error": str(r.get("error") or "")[:300],
+                            "rc": _grc,
+                            "output": str(r.get("output") or "")[:500],
+                        }
+                    except Exception:
+                        pass
             except Exception:
                 pass
             traj.append({"tool": name, "args": args, "ok": bool(r.get("ok")),
@@ -1762,6 +1792,17 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                         _conf_obs_this.append((_tool_seq, _ck, _ci))
             except Exception:
                 pass
+            # LOOP_GUARD_V1: update per-tool-call doom/repeated-error tracker. The 3rd
+            # identical call nudge is queued after all tool results; 6th stops the loop.
+            try:
+                _gdec = _loop_guard.observe(name, args, r)
+                _gret = _guard_apply(_gdec, _guard_nudges)
+                if _gret is not None:
+                    return _gret
+            except Exception:
+                pass
+        if _guard_nudges:
+            messages.append({"role": "system", "content": "\n".join(_guard_nudges)})
         # u ovom koraku (test_run i todo_write u istom odgovoru ne smiju dati lazni nudge).
         _conf_msgs = []
         for _cseq, _ckey, _citem in _conf_obs_this:
@@ -1785,11 +1826,12 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                                           for v in _verify_events)
                         if not _has_ev:
                             _conf_nudged.add(_ckey)
-                            _conf_msgs.append(_conf_nudge_text(_citem))
-                            if emit:
-                                with contextlib.suppress(Exception):
-                                    emit("confidence_nudge", {"item": _citem["text"][:120],
-                                                              "confidence": _cconf})
+                            if loop_nudges_enabled("confidence", code_task=code_task, model=model):
+                                _conf_msgs.append(_conf_nudge_text(_citem))
+                                if emit:
+                                    with contextlib.suppress(Exception):
+                                        emit("confidence_nudge", {"item": _citem["text"][:120],
+                                                                  "confidence": _cconf})
                     _conf_state[_ckey] = {"confidence": _cconf, "status": _cst,
                                           "low_seq": _low_seq, "obs_seq": _cseq}
                     continue
@@ -1811,7 +1853,8 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                             emit("score_progress", dict(_pe))
                 else:
                     _se = _score_tracker.observe_no_score(_obs_step, had_test_cmd=_step_had_test)
-                if _se is not None:
+                if _se is not None and loop_nudges_enabled(
+                        "hill_climb", code_task=code_task, model=model):
                     if emit:
                         with contextlib.suppress(Exception):
                             emit("score_stall", dict(_se))

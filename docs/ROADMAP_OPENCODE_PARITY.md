@@ -50,11 +50,8 @@ research, and a GAMACODE codebase gap audit. This is a plan, not a claim of pari
 2. **Lazy startup** — **implemented batch 171 (part A)** (`gama_core/boot/lazy.py`, lazy paramiko in `gama_ssh.py`, lazy requests/psutil in `gama_resources.py`, `gama_core.boot` registered in pyproject): import `gama_harness` ~795 ms → ~480–610 ms, modules ~2,981 → ~2,751, paramiko/psutil no longer eager. Remaining: lazy leaf imports / requests_keepalive design to approach sub-250 ms.
 3. **Prompt-cache + token telemetry** — **implemented batch 171 (part B)** (`gama_core/llm/cache_telemetry.py`, usage_add, token_ledger new columns/migrations/metrics, prompt_cache_apply `tl_cache_key`, cache_prefix_reorder in llm cores, `/usage`/`/telemetry`/Prometheus additive fields, `tl_cache_key` cleared per attempt). Remaining: same-provider retry policy and prefix-hash monitoring.
 4. **Compaction + output offloading** — **implemented batch 172**: improved `gama_core/utils/tokens.py` estimator (cached tiktoken/heuristic fallback, role/tool_calls/tools/media accounting); structured compaction template gated by `GAMA_COMPACT_STRUCTURED=1` with bounded sections, artifact-ref preservation and tool-pair integrity; `gama_core/tools/tool_artifact.py` redacted content-addressed artifacts under `out/tool_artifacts/` (0600, rotation, MAX_BYTES-safe hash/size) wired into `cap_tool_result` behind `GAMA_TOOL_ARTIFACTS=1`; reactive context-overflow recovery (`gama_core/llm/context_overflow.py`) wired into sync/stream/models_stream/agent loop/agent_p2 with bounded retries (400/413/422 classifier, level 1-3 shrink ladder). Remaining: enable artifact/structured flags after eval, wire model-facing truncation hooks for all loops, add provider-usage calibration.
-5. **Provider routing + cost**: one global deadline, per-attempt trace (reason/status/latency/
-   selected/fallback model), jittered retries, explicit unknown-price warning, role-based routing
-   (cheap explore/compact model), strict selected model with explicit fallback policy.
-6. **Loop reliability**: identical-call/no-progress detection, bounded repair budget, subprocess
-   isolation for hang-prone tools, profile-gated task-specific nudges.
+5. **Provider routing + cost** — **implemented batch 177**: `gama_core/llm/route_trace.py` context-safe per-request attempt trace (provider/model/ok/status/reason/latency/fallback_from/stage, 20-cap, secret/URL sanitized, log line only multi/fail, additive `/metrics/summary` route_trace), integrated sync/stream/models_stream with begin/end per request; `GAMA_LLM_HARD_DEADLINE` cap enforced across main/overflow/local-compact/models_map paths including streaming connect+read timeouts and pre-call deadline guards; retry jitter (`GAMA_LLM_RETRY_JITTER`, factor env) + `attempt=N/M` logs bounded by remaining time; unknown-price warning once per model (`PRICE_UNKNOWN_MODEL_V1`) + `price_is_estimated()` + optional `price_estimated: True` in usage JSONL/ledger with legacy shape preserved. Remaining: role-based model map and pricing table sync.
+6. **Loop reliability** — **implemented batch 177**: `gama_core/agent/loop_guard.py` fingerprints full tool call + canonical result (data/items/job_id changes reset productive streaks), nudge at 3rd identical call+result and stop at 6th (`GAMA_DOOM_*`), repeated-error nudge/stop (`GAMA_ERROR_*`), doom_loop events; old 4-identical unconditional stop replaced; `GAMA_LOOP_NUDGES=off` gates hill-climb/confidence/todo/verification repair/stall nudges while default auto keeps behavior. Remaining: subprocess isolation for arbitrary hang-prone tools (shell already timed/process-group killed).
 
 ### Wave 2 — TUI parity and edit reliability (2-4 weeks)
 
@@ -94,6 +91,6 @@ research, and a GAMACODE codebase gap audit. This is a plan, not a claim of pari
 ## Immediate next batches
 
 - **Batch 176:** TUI Batch C (pending edits/approvals diff/apply/deny, plan/build switch, sessions fork/export/search/resume, `!cmd`/PTY).
-- **Batch 177:** provider routing trace/one-deadline/cost precision + loop reliability (jittered retries/doom-loop/subprocess isolation).
 - **Batch 178:** checkpoint/undo/redo transactional per-step snapshots.
+- **Batch 179:** Wave 3 OpenCode import + incremental code index/code mode.
 - Then Wave 3 OpenCode import + unified incremental code index + remaining SWE-bench env specs.

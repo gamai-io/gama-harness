@@ -1,9 +1,10 @@
 """Extracted from gama_harness (gama_models_stream); live harness context resolved at call time."""
 from gama_core.llm.cache_telemetry import optional_cache_fields
 from gama_core.llm.context_overflow import is_overflow, recover
+from gama_core.llm import route_trace as _route_trace
 
 
-def models_map_stream_once(harness, rm, model, messages, tools=None, tool_choice=None, timeout=65,
+def models_map_stream_once_impl(harness, rm, model, messages, tools=None, tool_choice=None, timeout=65,
                             on_content=None, on_reason=None, temperature=None, seed=None):
     """MODEL_OVERRIDE_MAP_V2: one STREAM call to the exact selected model/provider.
     Returns same shape as llm_chat_stream, with model = ACTUAL model sent to provider."""
@@ -38,6 +39,15 @@ def models_map_stream_once(harness, rm, model, messages, tools=None, tool_choice
         timeout = min(float(timeout or 65), float(os.environ.get("GAMA_LLM_MAX_TIMEOUT", "300")))
     except Exception:
         timeout = 45
+    try:
+        _hd_env_m = str(os.environ.get("GAMA_LLM_HARD_DEADLINE", "") or "").strip()
+        if _hd_env_m:
+            _hd_vm = float(_hd_env_m)
+            if _hd_vm > 0:
+                timeout = min(timeout, _hd_vm)
+    except Exception:
+        pass
+    _DLm = time.time() + float(timeout)
     _actual = str(rm.get("model") or "")
     _prov = str(rm.get("provider") or "")
     _base_m = str(rm.get("base") or "").rstrip("/")
@@ -100,9 +110,69 @@ def models_map_stream_once(harness, rm, model, messages, tools=None, tool_choice
     except Exception:
         _ovf_max_m = 2
     _ovf_att_m = 0
-    while True:
+    _rt_prev_m = [None]
+    _rt_lbl_m = _prov or _base_m or "provider"
+    def _rt_post_m(url, body, headers, to, stage):
+        _t_att = time.time()
         try:
-            r = _llm_post_stream(url, body, headers, (10, timeout))
+            _resp = _llm_post_stream(url, body, headers, to)
+        except Exception as _pe:
+            _st_e = None
+            try:
+                _st_e = int(getattr(getattr(_pe, "response", None), "status_code", 0) or
+                            getattr(_pe, "status_code", 0) or 0) or None
+            except Exception:
+                _st_e = None
+            _route_trace.record_attempt(provider=_rt_lbl_m, model=_actual, ok=False,
+                                        status=_st_e, reason=str(_pe),
+                                        latency_ms=int((time.time() - _t_att) * 1000),
+                                        fallback_from=_rt_prev_m[0], stage=stage)
+            _rt_prev_m[0] = _rt_lbl_m
+            try:
+                setattr(_pe, "_gama_rt_recorded", True)
+            except Exception:
+                pass
+            raise
+        _code_r = int(getattr(_resp, "status_code", 200) or 200)
+        _rsn_r = ""
+        if _code_r >= 400:
+            try:
+                _rsn_r = "HTTP %s %s" % (_code_r, str(getattr(_resp, "text", "") or "")[:200])
+            except Exception:
+                _rsn_r = "HTTP %s" % _code_r
+        _route_trace.record_attempt(provider=_rt_lbl_m, model=_actual, ok=(_code_r < 400),
+                                    status=_code_r, reason=_rsn_r,
+                                    latency_ms=int((time.time() - _t_att) * 1000),
+                                    fallback_from=_rt_prev_m[0], stage=stage)
+        _rt_prev_m[0] = _rt_lbl_m
+        try:
+            setattr(_resp, "_gama_rt_recorded", True)
+        except Exception:
+            pass
+        return _resp
+    _first_m = True
+    while True:
+        if not _first_m:
+            _rem_m = _DLm - time.time()
+            if _rem_m <= 0.1:
+                _route_trace.record_attempt(provider=_prov, model=_actual, ok=False,
+                                            status=None, reason="deadline", latency_ms=0,
+                                            stage="models_map_stream")
+                return {"ok": False, "err": "models_map: deadline (%ss) presjecen" % timeout,
+                        "model": _actual, "provider": _prov, "requested": model}
+            _tmo_m = max(0.05, min(float(timeout), _rem_m))
+        else:
+            if _DLm - time.time() <= 0.05:
+                _route_trace.record_attempt(provider=_prov, model=_actual, ok=False,
+                                            status=None, reason="deadline", latency_ms=0,
+                                            stage="models_map_stream")
+                return {"ok": False, "err": "models_map: deadline (%ss) presjecen" % timeout,
+                        "model": _actual, "provider": _prov, "requested": model}
+            _tmo_m = float(timeout)
+            _first_m = False
+        try:
+            r = _rt_post_m(url, body, headers, (max(0.05, min(10.0, _tmo_m)), _tmo_m),
+                           "models_map_stream" if not _ovf_att_m else "overflow")
         except Exception as _e:
             return {"ok": False, "err": "models_map: %s" % str(_e)[:160], "model": _actual,
                     "provider": _prov, "requested": model}
@@ -166,7 +236,11 @@ def models_map_stream_once(harness, rm, model, messages, tools=None, tool_choice
                         max_chars=int(os.environ.get("GAMA_LOCAL_RETRY_CHARS", "5000")))
                     _bb["max_tokens"] = min(int(_bb.get("max_tokens") or 512),
                                             int(os.environ.get("GAMA_LOCAL_RETRY_MAX_TOKENS", "512")))
-                    _r2 = _llm_post_stream(url, _bb, headers, (10, timeout))
+                    _lc_rem_m = _DLm - time.time()
+                    if _lc_rem_m <= 0.1:
+                        raise TimeoutError("deadline (%ss) presjecen" % timeout)
+                    _lc_to_m = max(0.05, min(float(timeout), _lc_rem_m))
+                    _r2 = _rt_post_m(url, _bb, headers, (max(0.05, min(10.0, _lc_to_m)), _lc_to_m), "local_compact")
                     _c2 = int(getattr(_r2, "status_code", 200) or 200)
                     if _c2 < 400:
                         r = _r2
@@ -229,6 +303,10 @@ def models_map_stream_once(harness, rm, model, messages, tools=None, tool_choice
             except Exception:
                 continue
             if isinstance(j, dict) and j.get("error"):
+                try:
+                    _route_trace.mark_last_failure("stream error: %s" % str(j.get("error"))[:120])
+                except Exception:
+                    pass
                 return {"ok": False, "err": "models_map stream: %s" % str(j.get("error"))[:160],
                         "model": _actual, "provider": _prov, "requested": model}
             try:
@@ -292,9 +370,17 @@ def models_map_stream_once(harness, rm, model, messages, tools=None, tool_choice
                     except Exception:
                         pass
     except Exception as _e:
+        try:
+            _route_trace.mark_last_failure("stream read: %s" % str(_e)[:120])
+        except Exception:
+            pass
         return {"ok": False, "err": "models_map stream: %s" % str(_e)[:160], "model": _actual,
                 "provider": _prov, "requested": model}
     if not content and not tcs:
+        try:
+            _route_trace.mark_last_failure("empty stream")
+        except Exception:
+            pass
         return {"ok": False, "err": "models_map: empty stream (%s)" % _actual,
                 "model": _actual, "provider": _prov, "requested": model}
     msg = {"content": _fix_mojibake(content)}
@@ -323,3 +409,13 @@ def models_map_stream_once(harness, rm, model, messages, tools=None, tool_choice
             "usage": _usage_out}
 
 
+def models_map_stream_once(harness, rm, model, messages, tools=None, tool_choice=None, timeout=65,
+                            on_content=None, on_reason=None, temperature=None, seed=None):
+    _route_trace.begin_request()
+    try:
+        return models_map_stream_once_impl(harness, rm, model, messages, tools=tools,
+                                           tool_choice=tool_choice, timeout=timeout,
+                                           on_content=on_content, on_reason=on_reason,
+                                           temperature=temperature, seed=seed)
+    finally:
+        _route_trace.end_request(harness)

@@ -48,6 +48,7 @@ def usage_add(harness, j, model=None):
         _sid = str(_llm_ctx_get("sid") or "")
         _src = str(_llm_ctx_get("source") or "api")
         _cost, _psrc = _cost_usd_for(_model, _pt, _ct)
+        _price_est = str(_psrc or "").lower() in ("default", "default_estimate", "estimate", "unknown")
         with _USAGE_LOCK:
             _USAGE["prompt"] = int(_USAGE.get("prompt") or 0) + _pt
             _USAGE["completion"] = int(_USAGE.get("completion") or 0) + _ct
@@ -93,15 +94,23 @@ def usage_add(harness, j, model=None):
             _cache_key = str(_llm_ctx_get("tl_cache_key") or "")
         except Exception:
             _cache_key = ""
+        _led_extra = {"price_estimated": True} if _price_est else {}
         try:
             _token_ledger_record(
                 **_led_kw,
+                **_led_extra,
                 cache_creation_tokens=_cache_create,
                 cache_read_tokens=_hit,
                 cache_key=_cache_key)
         except TypeError:
             try:
-                _token_ledger_record(**_led_kw)
+                if _led_extra:
+                    try:
+                        _token_ledger_record(**_led_kw, **_led_extra)
+                    except TypeError:
+                        _token_ledger_record(**_led_kw)
+                else:
+                    _token_ledger_record(**_led_kw)
             except Exception:
                 pass
         except Exception:
@@ -123,6 +132,8 @@ def usage_add(harness, j, model=None):
             _rec["cache_hit_pct"] = round(100.0 * float(_hit) / float(_pt), 2)
         if _model_raw and _model_raw != _model:
             _rec["model_actual"] = _model_raw  # keep the real backend id visible
+        if _price_est:
+            _rec["price_estimated"] = True  # PRICE_UNKNOWN_MODEL_V1: explicit estimate flag
         _td = os.path.join(_data_root(), "out")
         os.makedirs(_td, exist_ok=True)
         with open(os.path.join(_td, "usage.jsonl"), "a", encoding="utf-8") as _uf:

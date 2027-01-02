@@ -8,6 +8,7 @@ without the hook, the module works standalone over its own globals.
 """
 import contextlib
 import json
+import logging
 import os
 import threading
 from collections import deque
@@ -27,6 +28,8 @@ _REQ_USAGE_LOCK = threading.Lock()
 _BUDGET_EST_CPT = 3.5
 
 _NS = None
+_PRICE_WARN_LOCK = threading.Lock()
+_PRICE_WARNED = set()
 
 
 def set_namespace(ns):
@@ -94,9 +97,52 @@ def _price_for(model=None):
                 continue
     try:
         _bd = _g("_BUDGET_DEFAULT", _BUDGET_DEFAULT)
-        return (float(_bd["in_per_1m"]), float(_bd["out_per_1m"]), "default")
+        _i_d, _o_d = float(_bd["in_per_1m"]), float(_bd["out_per_1m"])
+        _warn_unknown_price(_m, _i_d, _o_d)
+        return (_i_d, _o_d, "default")
     except Exception:
+        _warn_unknown_price(_m, 0.28, 0.42)
         return (0.28, 0.42, "default")
+
+
+def _warn_unknown_price(model, in_per_1m, out_per_1m):
+    """PRICE_UNKNOWN_MODEL_V1: explicit warning once per unknown model per process."""
+    try:
+        _m = str(model or "").strip()
+        if not _m:
+            return
+        _mk = _m.lower()
+        with _PRICE_WARN_LOCK:
+            if _mk in _PRICE_WARNED:
+                return
+            _PRICE_WARNED.add(_mk)
+        _msg = "PRICE_UNKNOWN_MODEL_V1 model=%s using estimate in_per_1m=%s out_per_1m=%s" % (
+            _m[:80].replace("\n", " "), in_per_1m, out_per_1m)
+        _lf = _g("log", None)
+        if callable(_lf):
+            try:
+                _lf(_msg, "warn")
+                return
+            except Exception:
+                pass
+        try:
+            logging.getLogger("gama").warning(_msg)
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+
+def price_is_estimated(model=None):
+    """True when the model has no explicit price entry and the default estimate is used."""
+    try:
+        _i, _o, _src = _g("_price_for", _price_for)(model)
+        return str(_src or "").lower() in ("default", "default_estimate", "estimate", "unknown")
+    except Exception:
+        return True
+
+
+_price_is_estimated = price_is_estimated
 
 
 def _cost_usd_for(model, prompt_tokens=0, completion_tokens=0):

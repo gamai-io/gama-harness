@@ -817,6 +817,18 @@ class _ExtractedHarnessHandlerMethods:
                 _sm["subagent_spend"] = _subagent_spend_snapshot()
             except Exception:
                 pass
+            try:  # ROUTE_TRACE_V1: additive last provider routing trace (no secrets)
+                _rts = None
+                _rtsf = getattr(h, "route_trace_snapshot", None)
+                if callable(_rtsf):
+                    _rts = _rtsf()
+                else:
+                    from gama_core.llm import route_trace as _rt_mod
+                    _rts = _rt_mod.last_summary()
+                if _rts is not None:
+                    _sm["route_trace"] = _rts
+            except Exception:
+                pass
             return _http_json(self, 200, dict({"ok": True}, **_sm))
         if path == "/introspect":  # GAMA_INTROSPECT_V1
             if _GI is None:
