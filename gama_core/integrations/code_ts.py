@@ -78,6 +78,124 @@ _DEF_KINDS = {
     },
 }
 
+_IMPORT_NODES = {
+    "python": {"import_statement", "import_from_statement"},
+    "javascript": {"import_statement", "export_statement"},
+    "typescript": {"import_statement", "export_statement"},
+    "tsx": {"import_statement", "export_statement"},
+    "go": {"import_spec"},
+    "rust": {"use_declaration", "extern_crate_declaration"},
+}
+
+
+def _clean_module(text):
+    s = str(text or "")
+    out = []
+    for ch in s:
+        if ch in ("\x00", "\r", "\n", "\t"):
+            out.append(" ")
+        elif ord(ch) >= 32 and ord(ch) != 127:
+            out.append(ch)
+    return " ".join("".join(out).split())[:240]
+
+
+def _imports_from_root(root, lang, src):
+    nodes = _IMPORT_NODES.get(lang, set())
+    if not nodes:
+        return []
+    try:
+        cap = int(os.environ.get("GAMA_CODEINDEX_MAX_IMPORTS", "1000") or 1000)
+    except Exception:
+        cap = 1000
+    cap = max(0, min(5000, cap))
+    if cap <= 0:
+        return []
+    out = []
+    seen = set()
+    stack = [root]
+    while stack:
+        try:
+            node = stack.pop()
+        except Exception:
+            break
+        ntype = getattr(node, "type", "")
+        if ntype in nodes:
+            line = int(node.start_point[0]) + 1
+            mods = []
+            try:
+                txt = _node_text(node, src).strip()
+            except Exception:
+                txt = ""
+            if lang == "python":
+                if ntype == "import_statement":
+                    body = txt[len("import"):].strip() if txt.startswith("import") else txt
+                    for part in body.split(","):
+                        p = part.strip()
+                        if " as " in p:
+                            p = p.split(" as ", 1)[0].strip()
+                        if p:
+                            mods.append(p)
+                elif ntype == "import_from_statement":
+                    if txt.startswith("from "):
+                        rest = txt[5:]
+                        if " import " in rest:
+                            mods.append(rest.split(" import ", 1)[0].strip())
+            elif lang in ("javascript", "typescript", "tsx"):
+                try:
+                    srcn = node.child_by_field_name("source")
+                except Exception:
+                    srcn = None
+                if srcn is not None:
+                    mods.append(_node_text(srcn, src).strip().strip("'\""))
+                elif ntype == "import_statement":
+                    import re as _re
+                    m = _re.search(r"""\bfrom\s+['"]([^'"]+)['"]""", txt)
+                    if m:
+                        mods.append(m.group(1))
+            elif lang == "go":
+                try:
+                    pn = node.child_by_field_name("path")
+                except Exception:
+                    pn = None
+                if pn is not None:
+                    mods.append(_node_text(pn, src).strip().strip('"`'))
+                else:
+                    for ch in getattr(node, "children", []):
+                        if getattr(ch, "type", "") in ("interpreted_string_literal", "raw_string_literal"):
+                            mods.append(_node_text(ch, src).strip().strip('"`'))
+                            break
+            elif lang == "rust":
+                if ntype == "extern_crate_declaration":
+                    rest = txt[len("extern crate"):].strip() if txt.startswith("extern crate") else txt
+                    rest = rest.split(";", 1)[0].strip()
+                    if " as " in rest:
+                        rest = rest.split(" as ", 1)[0].strip()
+                    if rest:
+                        mods.append(rest)
+                else:
+                    rest = txt[len("use"):].strip() if txt.startswith("use") else txt
+                    rest = rest.split(";", 1)[0].strip()
+                    if rest:
+                        mods.append(rest)
+            for m in mods:
+                cm = _clean_module(m)
+                if cm and (line, cm) not in seen:
+                    seen.add((line, cm))
+                    out.append({"line": line, "module": cm})
+                    if len(out) >= cap:
+                        break
+            if len(out) >= cap:
+                break
+        try:
+            children = list(getattr(node, "children", []))
+        except Exception:
+            children = []
+        for ch in reversed(children):
+            stack.append(ch)
+    out.sort(key=lambda d: (int(d.get("line") or 0), str(d.get("module") or "")))
+    return out
+
+
 _PARSERS = {}
 _PARSER_ATTEMPTED = set()
 _LOCK = threading.RLock()
@@ -137,8 +255,7 @@ def _node_name(node, src):
     return ""
 
 
-def extract_definitions(text, path):
-    """Return sorted definition dicts [{line,name,kind}] or None if parser unavailable."""
+def _parse_root(text, path):
     lang = language_for_path(path)
     if not lang:
         return None
@@ -152,14 +269,25 @@ def extract_definitions(text, path):
         except Exception:
             max_bytes = 512 * 1024
         if max_bytes > 0 and len(src) > max_bytes:
-            return None  # fall back to the regex chunker for huge/minified files
+            return None
         with _PARSE_LOCK:
             tree = parser.parse(src)
             root = tree.root_node
         if getattr(root, "has_error", False):
             return None
+        return lang, src, root
     except Exception:
         return None
+
+
+def _defs_from_root(root, lang, src):
+    try:
+        cap = int(os.environ.get("GAMA_CODEINDEX_MAX_DEFS", "5000") or 5000)
+    except Exception:
+        cap = 5000
+    cap = max(0, min(50000, cap))
+    if cap <= 0:
+        return []
     kinds = _DEF_KINDS.get(lang, {})
     out = []
     seen = set()
@@ -194,6 +322,8 @@ def extract_definitions(text, path):
                     if key not in seen:
                         seen.add(key)
                         out.append({"line": line, "name": name, "kind": "function"})
+        if len(out) >= cap:
+            break
         try:
             children = list(node.children)
         except Exception:
@@ -202,3 +332,29 @@ def extract_definitions(text, path):
             stack.append((ch, node))
     out.sort(key=lambda d: (int(d.get("line") or 0), str(d.get("name") or ""), str(d.get("kind") or "")))
     return out
+
+
+def extract_code_info(text, path):
+    """Parse once and return {'definitions': [...], 'imports': [...]} or None."""
+    parsed = _parse_root(text, path)
+    if parsed is None:
+        return None
+    lang, src, root = parsed
+    try:
+        defs = _defs_from_root(root, lang, src)
+        imports = _imports_from_root(root, lang, src)
+        return {"definitions": defs, "imports": imports}
+    except Exception:
+        return None
+
+
+def extract_definitions(text, path):
+    """Return sorted definition dicts [{line,name,kind}] or None if parser unavailable."""
+    info = extract_code_info(text, path)
+    return None if info is None else info.get("definitions") or []
+
+
+def extract_imports(text, path):
+    """Return sorted import dicts [{line,module}] or None if parser unavailable."""
+    info = extract_code_info(text, path)
+    return None if info is None else info.get("imports") or []

@@ -35,6 +35,7 @@ STORE_VERSION = 1
 
 _THREAD_LOCKS = {}
 _THREAD_LOCKS_GUARD = threading.Lock()
+_MIGRATE_LOCK = threading.RLock()
 _SQLITE_INIT_LOCK = threading.RLock()
 FTS_VERSION = 1
 _FTS_AVAIL = None
@@ -1481,49 +1482,185 @@ def db_stats(base=None):
                 wal_size = os.path.getsize(path + "-wal")
         except Exception:
             pass
+        _mig = _migration_marker_get(base)
         return {"ok": True, "mode": "sqlite", "path": path, "sessions": n,
                 "bytes": size, "wal": jm, "wal_bytes": wal_size,
-                "journal_mode": jm}
+                "journal_mode": jm, "legacy_migration": _mig}
     except Exception as e:
         return {"ok": False, "mode": "sqlite", "path": path, "sessions": 0,
                 "bytes": 0, "wal": None, "error": str(e)[:200]}
 
 
-def migrate_from_monolith(legacy_path, base=None):
-    res = {"saved": 0, "failed": 0, "skipped": 0, "errors": []}
+def _migration_marker_get(base=None):
     try:
-        lp = os.path.abspath(os.path.expanduser(str(legacy_path)))
-        if os.path.islink(lp):
-            res["errors"].append("legacy path is a symlink")
-            res["failed"] += 1
-            return res
-        if not os.path.isfile(lp):
-            res["errors"].append("legacy file missing")
-            return res
-        with open(lp, "r", encoding="utf-8", errors="replace") as fh:
-            data = json.load(fh)
-    except Exception as e:
-        res["errors"].append("legacy parse error: %s" % str(e)[:200])
-        res["failed"] += 1
-        return res
-    if not isinstance(data, dict):
-        res["errors"].append("legacy root is not a dict")
-        res["failed"] += 1
-        return res
-    for sid, val in data.items():
-        if isinstance(val, dict) and isinstance(val.get("messages"), list):
-            val = val["messages"]
-        if not isinstance(val, (list, tuple)):
-            res["skipped"] += 1
-            res["errors"].append({"sid": str(sid), "error": "unsupported value"})
-            continue
+        if not sqlite_enabled():
+            return None
+        path = sqlite_path(base)
+        if not os.path.lexists(path) or os.path.islink(path):
+            return None
+        conn = _sqlite_conn(base)
         try:
-            save_session(sid, list(val), base=base)
-            res["saved"] += 1
+            row = conn.execute("SELECT value FROM meta WHERE key = 'legacy_migration'").fetchone()
+        finally:
+            conn.close()
+        if row and row[0]:
+            return json.loads(str(row[0]))
+    except Exception:
+        return None
+    return None
+
+
+def _migration_marker_set(value, base=None):
+    try:
+        if not sqlite_enabled():
+            return False
+        conn = _sqlite_conn(base)
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES ('legacy_migration', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (json.dumps(value, ensure_ascii=False, sort_keys=True),),
+            )
+            conn.execute("COMMIT")
+            return True
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except Exception:
+                pass
+            return False
+        finally:
+            conn.close()
+    except Exception:
+        return False
+
+
+def migration_status(base=None):
+    m = _migration_marker_get(base)
+    return {"ok": True, "migrated": bool(m), "marker": m or {}}
+
+
+def migrate_from_monolith(legacy_path, base=None):
+    res = {"saved": 0, "failed": 0, "skipped": 0, "errors": [], "migrated": False}
+    with _MIGRATE_LOCK:
+        try:
+            lp = os.path.abspath(os.path.expanduser(str(legacy_path)))
+            if os.path.islink(lp):
+                res["errors"].append("legacy path is a symlink")
+                res["failed"] += 1
+                return res
+            if not os.path.isfile(lp):
+                res["errors"].append("legacy file missing")
+                return res
+            try:
+                st = os.stat(lp)
+                sig = {"source": lp, "size": int(st.st_size), "mtime_ns": int(st.st_mtime_ns)}
+            except OSError:
+                sig = {"source": lp, "size": 0, "mtime_ns": 0}
+            with open(lp, "r", encoding="utf-8", errors="replace") as fh:
+                data = json.load(fh)
         except Exception as e:
+            res["errors"].append("legacy parse error: %s" % str(e)[:200])
             res["failed"] += 1
-            res["errors"].append({"sid": str(sid), "error": str(e)[:200]})
-    return res
+            return res
+        if not isinstance(data, dict):
+            res["errors"].append("legacy root is not a dict")
+            res["failed"] += 1
+            return res
+        if sqlite_enabled():
+            conn = None
+            try:
+                conn = _sqlite_conn(base)
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute(
+                    "SELECT value FROM meta WHERE key = 'legacy_migration'").fetchone()
+                if row and row[0]:
+                    try:
+                        marker2 = json.loads(str(row[0]))
+                    except Exception:
+                        marker2 = {}
+                    if isinstance(marker2, dict) and marker2.get("source") == lp:
+                        conn.execute("ROLLBACK")
+                        res["already"] = True
+                        res["migrated"] = True
+                        res["marker"] = marker2
+                        return res
+                hist_cap = _hist_max()
+                fts_failed = False
+                for sid, val in data.items():
+                    if isinstance(val, dict) and isinstance(val.get("messages"), list):
+                        val = val["messages"]
+                    if not isinstance(val, (list, tuple)):
+                        res["skipped"] += 1
+                        res["errors"].append({"sid": str(sid), "error": "unsupported value"})
+                        continue
+                    try:
+                        s_x = _validate_sid(sid)
+                        msgs_x = list(val)
+                        if hist_cap and hist_cap > 0 and len(msgs_x) > hist_cap:
+                            msgs_x = msgs_x[-hist_cap:]
+                        conn.execute(
+                            "INSERT INTO sessions (sid, messages, ts, v) VALUES (?, ?, ?, ?) "
+                            "ON CONFLICT(sid) DO UPDATE SET messages=excluded.messages, "
+                            "ts=excluded.ts, v=excluded.v",
+                            (s_x, json.dumps(msgs_x, ensure_ascii=False, default=str),
+                             time.time(), STORE_VERSION),
+                        )
+                        if not _fts_sync_conn(conn, s_x, msgs_x):
+                            fts_failed = True
+                            _fts_mark_dirty_conn(conn)
+                        res["saved"] += 1
+                    except Exception as e:
+                        res["failed"] += 1
+                        res["errors"].append({"sid": str(sid), "error": str(e)[:200]})
+                if res["saved"]:
+                    if fts_failed:
+                        _fts_mark_dirty_conn(conn)
+                    _fts_bump_gen_conn(conn)
+                marker = dict(sig)
+                marker.update({"ts": time.time(), "saved": res.get("saved", 0),
+                               "skipped": res.get("skipped", 0)})
+                if res.get("failed", 0) == 0:
+                    conn.execute(
+                        "INSERT INTO meta (key, value) VALUES ('legacy_migration', ?) "
+                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        (json.dumps(marker, ensure_ascii=False, sort_keys=True),),
+                    )
+                    res["marker"] = marker
+                conn.execute("COMMIT")
+                res["migrated"] = bool(res.get("failed", 0) == 0)
+                return res
+            except Exception as e:
+                if conn is not None:
+                    try:
+                        conn.execute("ROLLBACK")
+                    except Exception:
+                        pass
+                res["failed"] += 1
+                res["errors"].append("sqlite migration: %s" % str(e)[:200])
+                return res
+            finally:
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+        for sid, val in data.items():
+            if isinstance(val, dict) and isinstance(val.get("messages"), list):
+                val = val["messages"]
+            if not isinstance(val, (list, tuple)):
+                res["skipped"] += 1
+                res["errors"].append({"sid": str(sid), "error": "unsupported value"})
+                continue
+            try:
+                save_session(sid, list(val), base=base)
+                res["saved"] += 1
+            except Exception as e:
+                res["failed"] += 1
+                res["errors"].append({"sid": str(sid), "error": str(e)[:200]})
+        res["migrated"] = bool(res.get("failed", 0) == 0)
+        return res
 
 
 def _within(path, root):

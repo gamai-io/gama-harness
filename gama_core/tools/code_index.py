@@ -75,6 +75,21 @@ def _code_index(harness, args):
             return _ci_call_root(_ci.prune, a.get("db"),
                                  keep_files=int(a.get("keep_files") or 0),
                                  max_db_mb=int(a.get("max_db_mb") or 200))
+        if act == "graph":
+            _gf = getattr(_ci, "graph", None)
+            if not callable(_gf):
+                return {"ok": False, "err": "graph nije dostupan u code index modulu"}
+            _kw = {}
+            for _k in ("query", "symbol", "kind", "file", "module", "include",
+                       "exclude", "limit", "max_rows", "deadline_ms"):
+                if a.get(_k) is not None:
+                    _kw[_k] = a.get(_k)
+            if a.get("db"):
+                _kw["db_path"] = a.get("db")
+            try:
+                return _gf(_dpath, **_kw)
+            except TypeError:
+                return _gf(_dpath)
         return {"ok": False, "err": "unknown action: %s" % act}
     except Exception as e:
         return {"ok": False, "err": "code_index: %s" % str(e)[:200]}

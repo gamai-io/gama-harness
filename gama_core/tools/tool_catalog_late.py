@@ -242,14 +242,17 @@ def apply_late_tool_definitions(harness):
     _HANDLER_NAMES.add("pr_review")
     TOOLS.append({"type": "function", "function": {
         "name": "code_index",
-        "description": "Semantic/lexical code index. action=index|search|context|stats|prune; args: path, query, k, max_chars, max_files, db, keep_files, max_db_mb. context returns compact auto-retrieval snippets; works offline with keyword fallback.",
-        "parameters": _obj({"action": _s("index|search|context|stats|prune"), "path": _s("repository root"),
+        "description": "Semantic/lexical code index + symbol/import graph. action=index|search|context|stats|prune|graph; args: path, query, k, max_chars, max_files, db, keep_files, max_db_mb, symbol, kind, file, module, limit. context returns compact snippets; graph returns read-only symbols/imports/edges; works offline with keyword fallback.",
+        "parameters": _obj({"action": _s("index|search|context|stats|prune|graph"), "path": _s("repository root"),
                             "query": _s("search query"), "k": {"type": "integer"},
                             "max_chars": {"type": "integer"},
                             "max_files": {"type": "integer"}, "db": _s("SQLite DB path"),
                             "keep_files": {"type": "integer"}, "max_db_mb": {"type": "integer"},
                             "include": _s("glob e.g. *.py"), "exclude": _s("exclude glob"),
-                            "symbol": _s("symbol substring")}, ["action"])}})
+                            "symbol": _s("symbol substring"), "kind": _s("symbol kind"),
+                            "file": _s("file path filter"), "module": _s("import module filter"),
+                            "limit": {"type": "integer"}, "max_rows": {"type": "integer"},
+                            "deadline_ms": {"type": "integer"}}, ["action"])}})
     _HANDLER_NAMES.add("code_index")
     TOOLS.append({"type": "function", "function": {
         "name": "snapshot",

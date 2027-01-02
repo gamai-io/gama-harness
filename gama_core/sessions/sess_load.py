@@ -35,8 +35,9 @@ def sess_load(harness):
                 data = _ss.load_all()
                 if not data and os.path.isfile(SESSION_FILE):
                     _mig = _ss.migrate_from_monolith(SESSION_FILE)
-                    log("SESSION_DIR_STORE_V1 migrated=%s failed=%s" % (
-                        _mig.get("saved"), _mig.get("failed")), "info")
+                    log("SESSION_DIR_STORE_V1 migrated=%s failed=%s%s" % (
+                        _mig.get("saved"), _mig.get("failed"),
+                        " already=1" if _mig.get("already") else ""), "info")
                     data = _ss.load_all()
             except Exception as _dse:
                 log("SESSION_DIR_STORE_V1 load greska: %s" % str(_dse)[:120], "warn")

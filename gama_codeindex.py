@@ -90,7 +90,7 @@ EMBED_DEFAULT_HOSTS = "api.deepinfra.com"
 EMBED_LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 EXTS = (".py", ".pyi", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".go", ".rs", ".md")
 MAX_CHUNK = 800
-CHUNKER_VERSION = 2
+CHUNKER_VERSION = 3
 MAX_FILES = int(os.environ.get("GAMA_CODEINDEX_MAX_FILES", "0") or 0)
 SKIP_DIRS = {"__pycache__", "node_modules", ".git", ".venv", "venv", "dist", "build"}
 BUSY_TIMEOUT_S = float(os.environ.get("GAMA_CODEINDEX_BUSY_TIMEOUT", "10") or 10)
@@ -170,6 +170,23 @@ def _init_schema(conn):
     )
     conn.execute("CREATE INDEX IF NOT EXISTS idx_chunks_file ON chunks(file)")
     conn.execute("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS symbols("
+        "id INTEGER PRIMARY KEY, file TEXT, line INTEGER, name TEXT, kind TEXT, mtime REAL)"
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_symbols_file ON symbols(file)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_symbols_name ON symbols(name)")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS imports("
+        "id INTEGER PRIMARY KEY, file TEXT, line INTEGER, module TEXT, mtime REAL)"
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_imports_file ON imports(file)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_imports_module ON imports(module)")
+
+
+def _delete_file_rows(conn, file):
+    for tbl in ("chunks", "symbols", "imports"):
+        conn.execute("DELETE FROM %s WHERE file=?" % tbl, (file,))
 
 
 _INTEGRITY_LOCK = threading.Lock()
@@ -468,13 +485,14 @@ def _symbol(body, path):
     return os.path.basename(path)
 
 
-def _chunk_file_ts(text, path, max_chars=MAX_CHUNK):
+def _chunk_file_ts(text, path, max_chars=MAX_CHUNK, defs=None):
     """Tree-sitter based chunks [(line, body, symbol)] or None if parser unavailable."""
-    try:
-        from gama_core.integrations import code_ts as _code_ts
-        defs = _code_ts.extract_definitions(text, path)
-    except Exception:
-        defs = None
+    if defs is None:
+        try:
+            from gama_core.integrations import code_ts as _code_ts
+            defs = _code_ts.extract_definitions(text, path)
+        except Exception:
+            defs = None
     if defs is None:
         return None
     lines = _split_text_lines(text)
@@ -523,9 +541,13 @@ def _chunk_file_ts(text, path, max_chars=MAX_CHUNK):
     return parts
 
 
-def _chunk_file_auto(text, path, max_chars=MAX_CHUNK):
+def _chunk_file_auto(text, path, max_chars=MAX_CHUNK, info=None):
     try:
-        ts_chunks = _chunk_file_ts(text, path, max_chars)
+        if info is not None:
+            _defs = info.get("definitions") if isinstance(info, dict) else None
+            ts_chunks = _chunk_file_ts(text, path, max_chars, defs=_defs)
+        else:
+            ts_chunks = _chunk_file_ts(text, path, max_chars)
     except Exception:
         ts_chunks = None
     if ts_chunks is not None:
@@ -605,20 +627,40 @@ def _index_one(conn, f, mt, mode, url):
                     os.close(fd)
     except OSError:
         return None
-    chunks = _chunk_file_auto(text, f)
+    info = None
+    try:
+        from gama_core.integrations import code_ts as _code_ts
+        info = _code_ts.extract_code_info(text, f)
+    except Exception:
+        info = None
+    chunks = _chunk_file_auto(text, f, info=info)
+    defs = (info.get("definitions") if isinstance(info, dict) else None) or []
+    imps = (info.get("imports") if isinstance(info, dict) else None) or []
     vecs = None
     if mode == "embed" and chunks:
         try:
             vecs = _embed([b for _ln, b, _sym in chunks], url=url)
         except Exception:
             vecs = None
-    conn.execute("DELETE FROM chunks WHERE file=?", (f,))
+    _delete_file_rows(conn, f)
     for i, (ln, body, sym) in enumerate(chunks):
         vecj = _pack_vec(vecs[i]) if vecs and i < len(vecs) else None
         conn.execute(
             "INSERT INTO chunks(file, line, symbol, text, mtime, vec)"
             " VALUES(?, ?, ?, ?, ?, ?)",
             (f, ln, sym, body, mt, vecj),
+        )
+    if defs:
+        conn.executemany(
+            "INSERT INTO symbols(file, line, name, kind, mtime) VALUES(?, ?, ?, ?, ?)",
+            [(f, int(d.get("line") or 0), str(d.get("name") or "")[:120],
+              str(d.get("kind") or "")[:40], mt) for d in defs if isinstance(d, dict) and d.get("name")],
+        )
+    if imps:
+        conn.executemany(
+            "INSERT INTO imports(file, line, module, mtime) VALUES(?, ?, ?, ?)",
+            [(f, int(d.get("line") or 0), str(d.get("module") or "")[:240], mt)
+             for d in imps if isinstance(d, dict) and d.get("module")],
         )
     conn.commit()
     return len(chunks)
@@ -675,9 +717,17 @@ def index_repo(path, max_files=None, db_path=None, embed_url=None):
                     n_new += 1
 
                 n_removed = 0
-                for f in list(existing):
+                _existing_all = set(existing)
+                for _tbl in ("symbols", "imports"):
+                    try:
+                        for (fp,) in conn.execute(
+                                "SELECT DISTINCT file FROM %s" % _tbl).fetchall():
+                            _existing_all.add(fp)
+                    except Exception:
+                        pass
+                for f in list(_existing_all):
                     if f.startswith(root + os.sep) and f not in seen:
-                        conn.execute("DELETE FROM chunks WHERE file=?", (f,))
+                        _delete_file_rows(conn, f)
                         n_removed += 1
 
                 _meta_set(conn, "mode", mode)
@@ -716,10 +766,32 @@ def update_file(path, db_path=None, embed_url=None, root=None):
     if not isinstance(path, str) or not path.strip():
         return {"ok": False, "err": "path is required"}
     raw_abs = os.path.abspath(path)
+    db = resolve_db_path(root, db_path)
+
+    def _purge_stored(p_old):
+        try:
+            if not os.path.exists(db) or os.path.islink(db):
+                return
+            with _WRITE_LOCK:
+                _c = None
+                try:
+                    _c, _q = _connect_ex(db)
+                    _delete_file_rows(_c, p_old)
+                    _c.commit()
+                finally:
+                    if _c is not None:
+                        with contextlib.suppress(Exception):
+                            _c.close()
+        except Exception:
+            pass
+
     if os.path.islink(raw_abs):
+        _parent = os.path.realpath(os.path.dirname(raw_abs))
+        _stored = os.path.join(_parent, os.path.basename(raw_abs))
+        _purge_stored(_stored)
+        _purge_stored(raw_abs)
         return {"ok": False, "err": "symlink skipped", "file": raw_abs}
     absf = os.path.realpath(raw_abs)
-    db = resolve_db_path(root, db_path)
     root_abs = None
     if root is not None and str(root).strip():
         root_abs = _canon_root(str(root))
@@ -731,6 +803,7 @@ def update_file(path, db_path=None, embed_url=None, root=None):
         except Exception:
             return {"ok": False, "err": "outside root", "file": absf}
     if os.path.isdir(absf):
+        _purge_stored(absf)
         return {"ok": False, "err": "not a regular file", "file": absf}
     if not os.path.isfile(absf):
         if not os.path.exists(db):
@@ -742,6 +815,7 @@ def update_file(path, db_path=None, embed_url=None, root=None):
                 conn, quarantined = _connect_ex(db)
                 cur = conn.execute("DELETE FROM chunks WHERE file=?", (absf,))
                 removed_chunks = cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
+                _delete_file_rows(conn, absf)
                 conn.commit()
                 out = {"ok": True, "file": absf, "removed": True,
                        "removed_chunks": removed_chunks, "chunks": 0, "db": db}
@@ -758,6 +832,7 @@ def update_file(path, db_path=None, embed_url=None, root=None):
                     with contextlib.suppress(Exception):
                         conn.close()
     if os.path.splitext(absf)[1].lower() not in EXTS:
+        _purge_stored(absf)
         return {"ok": True, "file": absf, "skipped": True, "reason": "unsupported_ext",
                 "chunks": 0, "db": db, "root": root_abs}
     url = embed_url or EMBED_URL
@@ -1219,6 +1294,8 @@ def stats(db_path=None, root=None):
         try:
             chunks = conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
             files = conn.execute("SELECT COUNT(DISTINCT file) FROM chunks").fetchone()[0]
+            symbols_n = conn.execute("SELECT COUNT(*) FROM symbols").fetchone()[0]
+            imports_n = conn.execute("SELECT COUNT(*) FROM imports").fetchone()[0]
             mode = _forced_mode() or _meta_get(conn, "mode", "lexical")
             indexed_raw = _meta_get(conn, "indexed_at", None)
             root_raw = _meta_get(conn, "root", "") or ""
@@ -1250,6 +1327,8 @@ def stats(db_path=None, root=None):
             "age_s": age_s,
             "missing_on_disk": missing_on_disk,
             "root": str(root_raw),
+            "symbols": symbols_n,
+            "imports": imports_n,
         }
         if quarantined:
             out["recovered"] = True
@@ -1278,12 +1357,20 @@ def prune(db_path=None, keep_files=0, max_db_mb=200, root=None):
                 "SELECT file, MAX(mtime) FROM chunks GROUP BY file"
             ).fetchall()
             mtimes = dict(rows)
-            missing = [f for f, _ in rows if not os.path.isfile(f)]
+            all_files = {f for f, _ in rows}
+            for _tbl in ("symbols", "imports"):
+                try:
+                    for (fp,) in conn.execute("SELECT DISTINCT file FROM %s" % _tbl).fetchall():
+                        all_files.add(fp)
+                except Exception:
+                    pass
+            missing = [f for f in all_files if not os.path.isfile(f)]
             missing.sort(key=lambda f: mtimes.get(f) or 0.0, reverse=True)
             keep = max(0, int(keep_files or 0))
             for f in missing[keep:]:
                 cur = conn.execute("DELETE FROM chunks WHERE file=?", (f,))
                 removed += max(0, cur.rowcount)
+                _delete_file_rows(conn, f)
             conn.commit()
             limit = max(0.0, float(max_db_mb)) * 1024 * 1024
             if os.path.getsize(db) > limit:
@@ -1301,6 +1388,244 @@ def prune(db_path=None, keep_files=0, max_db_mb=200, root=None):
         return {"ok": False, "err": f"{type(e).__name__}: {e}"}
 
 
+def _like_root(root):
+    pat = (root + os.sep).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    return pat
+
+
+def _resolve_import_target(src_rel, module, rel_files, by_stem):
+    try:
+        mod = str(module or "").strip()
+        if not mod or not rel_files:
+            return ""
+        relset = rel_files
+        src_dir = os.path.dirname(src_rel).replace(os.sep, "/")
+        def _pick(cands):
+            for c in cands:
+                c = str(c).replace(os.sep, "/").lstrip("./")
+                if c in relset:
+                    return c
+            return ""
+        ext = os.path.splitext(src_rel)[1].lower()
+        if mod.startswith(".") and ext in (".py", ".pyi"):
+            dots = len(mod) - len(mod.lstrip("."))
+            rest = mod.lstrip(".").replace(".", "/")
+            base = src_dir
+            for _ in range(max(0, dots - 1)):
+                base = os.path.dirname(base).replace(os.sep, "/")
+            parts = [base] if base else []
+            if rest:
+                parts.append(rest)
+            pfx = "/".join(x for x in parts if x)
+            t = _pick([pfx + ".py", pfx + "/__init__.py"]) if pfx else ""
+            if t:
+                return t
+        if ext in (".py", ".pyi") and not mod.startswith("."):
+            base = mod.replace(".", "/")
+            t = _pick([base + ".py", base + "/__init__.py"])
+            if t:
+                return t
+        if ext in (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx") and mod.startswith("."):
+            joined = os.path.normpath(os.path.join(src_dir, mod)).replace(os.sep, "/").lstrip("./")
+            cands = [joined]
+            for e in (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"):
+                cands.append(joined + e)
+                cands.append(joined + "/index" + e)
+            t = _pick(cands)
+            if t:
+                return t
+        if ext == ".go":
+            d = mod.strip("/")
+            for rel in sorted(relset):
+                rd = os.path.dirname(rel).replace(os.sep, "/")
+                if rd == d or rd.endswith("/" + d):
+                    return rel
+        if ext == ".rs":
+            mm = mod
+            if mm.startswith("crate::"):
+                mm = mm[len("crate::"):]
+            if "{" in mm:
+                mm = mm.split("{", 1)[0].rstrip(":")
+            if " as " in mm:
+                mm = mm.split(" as ", 1)[0].strip()
+            base = mm.replace("::", "/").strip("/")
+            t = _pick([base + ".rs", base + "/mod.rs"])
+            if t:
+                return t
+        # generic fallback: last component stem match
+        last = mod.replace("::", "/").replace(".", "/").replace("{", "/").split("/")
+        last = [x.strip() for x in last if x.strip()]
+        if last:
+            key = last[-1]
+            for cand in (by_stem.get(key) or []):
+                return cand
+    except Exception:
+        pass
+    return ""
+
+
+def graph(path, query=None, symbol=None, kind=None, file=None, module=None,
+          include=None, exclude=None, limit=100, db_path=None, read_only=True,
+          max_rows=0, deadline_ms=0):
+    """Read symbols/imports from the index and resolve import edges (no side effects if read_only)."""
+    empty = {"ok": True, "root": "", "db": "", "definitions": [], "imports": [],
+             "edges": [], "truncated": False}
+    if path is None or (isinstance(path, str) and not path.strip()):
+        return {"ok": False, "err": "path is required", "definitions": [], "imports": [], "edges": []}
+    root = _canon_root(path)
+    db = resolve_db_path(root, db_path)
+    empty.update({"root": root, "db": db})
+    try:
+        lim = max(1, min(1000, int(limit or 100)))
+    except Exception:
+        lim = 100
+    try:
+        scan = min(5000, max(lim, int(max_rows or 0))) if max_rows else max(lim * 3, 50)
+    except Exception:
+        scan = lim * 3
+    t0 = time.monotonic()
+    try:
+        _dl = max(0.0, float(deadline_ms or 0.0)) / 1000.0
+    except Exception:
+        _dl = 0.0
+    if read_only:
+        if not os.path.isfile(db) or os.path.islink(db):
+            return empty
+        try:
+            if os.path.getsize(db) < 16 or not _looks_like_sqlite(db):
+                return empty
+        except OSError:
+            return empty
+    conn = None
+    try:
+        if read_only:
+            _tmo = min(0.15, _dl) if _dl > 0 else 0.15
+            conn = _connect_readonly(db, timeout=max(0.01, _tmo))
+        else:
+            conn, _q = _connect_ex(db)
+        _root_like = _like_root(root)
+        q = str(query or "").strip().lower()
+        sym_q = str(symbol or q or "").strip().lower()
+        kind_q = str(kind or "").strip().lower()
+        file_q = str(file or "").strip().lower()
+        mod_q = str(module or q or "").strip().lower()
+        inc = _as_patterns(include)
+        exc = _as_patterns(exclude)
+
+        def _rows(table, cols, conds, args, order):
+            sql = "SELECT %s FROM %s WHERE " % (cols, table)
+            w = ["file LIKE ? ESCAPE '\\'"]
+            a = [_root_like]
+            w.extend(conds)
+            a.extend(args)
+            sql += " AND ".join(w) + " ORDER BY " + order + " LIMIT ?"
+            a.append(scan)
+            return conn.execute(sql, tuple(a)).fetchall()
+
+        dconds, dargs = [], []
+        if sym_q:
+            dconds.append("LOWER(COALESCE(name, '')) LIKE ?")
+            dargs.append("%" + sym_q + "%")
+        if kind_q:
+            dconds.append("LOWER(COALESCE(kind, '')) = ?")
+            dargs.append(kind_q)
+        if file_q:
+            dconds.append("LOWER(COALESCE(file, '')) LIKE ?")
+            dargs.append("%" + file_q + "%")
+        defs = []
+        try:
+            drows = _rows("symbols", "file, line, name, kind", dconds, dargs, "file, line, name")
+        except Exception:
+            drows = []
+        for f, ln, nm, kd in drows:
+            if _dl and (time.monotonic() - t0) > _dl:
+                break
+            if not str(f).startswith(root + os.sep):
+                continue
+            rel = _rel_path(f, root)
+            if inc and not _glob_any(rel, inc):
+                continue
+            if exc and _glob_any(rel, exc):
+                continue
+            defs.append({"file": str(f), "line": int(ln or 0), "name": str(nm or ""), "kind": str(kd or "")})
+            if len(defs) >= lim:
+                break
+        icon_ds, icon_args = [], []
+        if mod_q:
+            icon_ds.append("LOWER(COALESCE(module, '')) LIKE ?")
+            icon_args.append("%" + mod_q + "%")
+        if file_q:
+            icon_ds.append("LOWER(COALESCE(file, '')) LIKE ?")
+            icon_args.append("%" + file_q + "%")
+        imps = []
+        try:
+            irows = _rows("imports", "file, line, module", icon_ds, icon_args, "file, line, module")
+        except Exception:
+            irows = []
+        for f, ln, md in irows:
+            if _dl and (time.monotonic() - t0) > _dl:
+                break
+            if not str(f).startswith(root + os.sep):
+                continue
+            rel = _rel_path(f, root)
+            if inc and not _glob_any(rel, inc):
+                continue
+            if exc and _glob_any(rel, exc):
+                continue
+            imps.append({"file": str(f), "line": int(ln or 0), "module": str(md or "")})
+            if len(imps) >= lim:
+                break
+        edges = []
+        try:
+            fset = set()
+            for tbl in ("chunks", "symbols", "imports"):
+                try:
+                    for (fp,) in conn.execute(
+                            "SELECT DISTINCT file FROM %s WHERE file LIKE ? ESCAPE '\\' LIMIT 5000" % tbl,
+                            (_root_like,)).fetchall():
+                        fset.add(str(fp))
+                except Exception:
+                    continue
+            relset = {_rel_path(fp, root) for fp in fset if str(fp).startswith(root + os.sep)}
+            by_stem = {}
+            for rel in sorted(relset):
+                stem = os.path.splitext(os.path.basename(rel))[0]
+                by_stem.setdefault(stem, []).append(rel)
+            abs_by_rel = {rel: os.path.join(root, rel) for rel in relset}
+            # use all imports (not only filtered) for edges of fetched imports
+            seen_e = set()
+            for im in imps:
+                if _dl and (time.monotonic() - t0) > _dl:
+                    break
+                src_rel = _rel_path(im["file"], root)
+                tgt = _resolve_import_target(src_rel, im["module"], relset, by_stem)
+                if not tgt:
+                    continue
+                key = (im["file"], im["module"], abs_by_rel.get(tgt, ""))
+                if key in seen_e:
+                    continue
+                seen_e.add(key)
+                edges.append({"src_file": im["file"], "module": im["module"],
+                              "target_file": abs_by_rel.get(tgt, tgt)})
+                if len(edges) >= min(4000, max(lim * 4, 100)):
+                    break
+            edges.sort(key=lambda x: (x["src_file"], x["module"], x["target_file"]))
+        except Exception:
+            edges = []
+        truncated = bool(len(defs) >= lim or len(imps) >= lim or len(edges) >= min(4000, max(lim * 4, 100)))
+        return {"ok": True, "root": root, "db": db, "definitions": defs[:lim],
+                "imports": imps[:lim], "edges": edges, "truncated": truncated}
+    except Exception as e:
+        if read_only:
+            return empty
+        return {"ok": False, "err": "%s: %s" % (type(e).__name__, str(e)[:160]),
+                "root": root, "db": db, "definitions": [], "imports": [], "edges": []}
+    finally:
+        if conn is not None:
+            with contextlib.suppress(Exception):
+                conn.close()
+
+
 def _emit(obj, as_json):
     text = json.dumps(obj, ensure_ascii=False) if as_json else json.dumps(
         obj, ensure_ascii=False, indent=2
@@ -1315,7 +1640,7 @@ def _cli(argv):
     """
     import argparse
 
-    known = {"stats", "prune", "search"}
+    known = {"stats", "prune", "search", "graph"}
     if argv and argv[0] not in known and not argv[0].startswith("-"):
         root = argv[0]
         print(json.dumps(index_repo(root), ensure_ascii=False, indent=2))
@@ -1348,6 +1673,21 @@ def _cli(argv):
     sr.add_argument("--symbol")
     sr.add_argument("--json", action="store_true")
 
+    gr = sub.add_parser("graph", help="simboli/importi graf")
+    gr.add_argument("--path", default=os.getcwd())
+    gr.add_argument("--db")
+    gr.add_argument("--query")
+    gr.add_argument("--symbol")
+    gr.add_argument("--kind")
+    gr.add_argument("--file")
+    gr.add_argument("--module")
+    gr.add_argument("--include", action="append", default=None)
+    gr.add_argument("--exclude", action="append", default=None)
+    gr.add_argument("--limit", type=int, default=100)
+    gr.add_argument("--max-rows", type=int, default=0)
+    gr.add_argument("--deadline-ms", type=int, default=0)
+    gr.add_argument("--json", action="store_true")
+
     args = ap.parse_args(argv)
     if args.cmd == "stats":
         res = stats(db_path=args.db, root=args.path)
@@ -1363,6 +1703,13 @@ def _cli(argv):
                      symbol=args.symbol)
         _emit(res, args.json)
         return 0
+    if args.cmd == "graph":
+        res = graph(args.path, query=args.query, symbol=args.symbol, kind=args.kind,
+                    file=args.file, module=args.module, include=args.include,
+                    exclude=args.exclude, limit=args.limit, db_path=args.db,
+                    max_rows=args.max_rows, deadline_ms=args.deadline_ms)
+        _emit(res, args.json)
+        return 0 if res.get("ok") else 1
     ap.print_help()
     return 2
 
