@@ -1,4 +1,24 @@
 """Extracted from gama_harness (gama_cap_tool_result); live harness context resolved at call time."""
+import json as _json
+import os as _os
+
+
+def _ser_result(res):
+    if isinstance(res, str):
+        return res
+    if isinstance(res, (bytes, bytearray)):
+        try:
+            return bytes(res).decode("utf-8", "replace")
+        except Exception:
+            return ""
+    if isinstance(res, (dict, list, tuple)):
+        try:
+            return _json.dumps(res, ensure_ascii=False, default=str)
+        except Exception:
+            return str(res)
+    if res is None:
+        return ""
+    return str(res)
 
 
 def cap_tool_result(harness, res, max_chars=None):
@@ -34,6 +54,59 @@ def cap_tool_result(harness, res, max_chars=None):
         max_chars = 200000
     if max_chars <= 0:
         return res
+    # TOOL_ARTIFACT_V1 (batch 172): offload large redacted output when explicitly enabled.
+    _art = None
+    try:
+        _env = os.environ
+    except Exception:
+        _env = _os.environ
+    try:
+        _art_flag = str(_env.get("GAMA_TOOL_ARTIFACTS", "0")).strip().lower()
+        _art_on = _art_flag not in ("", "0", "false", "off", "no")
+    except Exception:
+        _art_on = False
+    if _art_on:
+        try:
+            _ser = _ser_result(res)
+            try:
+                _art_min = int(str(_env.get("GAMA_TOOL_ARTIFACT_MIN", "4000")).strip())
+            except Exception:
+                _art_min = 4000
+            if len(_ser) > _art_min:
+                from gama_core.tools import tool_artifact as _TA
+                _rec = _TA.offload(h, _ser)
+                if isinstance(_rec, dict) and (_rec.get("offloaded") or _rec.get("ok")) and _rec.get("path"):
+                    _art = _rec
+        except Exception:
+            _art = None
+
+    def _attach(r):
+        if not _art:
+            return r
+        try:
+            _p = _art.get("path") or _art.get("artifact_path") or _art.get("_artifact_path") or ""
+            _s = _art.get("sha256") or _art.get("_sha256") or ""
+            _m = _art.get("marker") or _art.get("visible") or ""
+            if not _m and _p:
+                try:
+                    from gama_core.tools import tool_artifact as _TA2
+                    _m = _TA2.visible(_art)
+                except Exception:
+                    _m = "[artifact: %s sha256:%s]" % (_p, _s)
+            if isinstance(r, dict):
+                r["_artifact_path"] = _p
+                r["_sha256"] = _s
+                if _m:
+                    r["_artifact_marker"] = _m
+                return r
+            if isinstance(r, str):
+                return (r + "\n" + _m) if _m else r
+            if isinstance(r, list):
+                return (list(r) + [_m]) if _m else r
+        except Exception:
+            pass
+        return r
+
     _CAP_KEYS = ("out", "content", "text", "stdout", "stderr", "err", "output", "diff", "result", "markdown")
     # veliki/default cap paging/TT idu prvo (test_output_cap ugovor).
     if _truncate_middle_enabled() and max_chars <= 4000:
@@ -46,9 +119,9 @@ def cap_tool_result(harness, res, max_chars=None):
                     _chg = True
             if _chg:
                 res["truncated"] = True
-                return res
+                return _attach(res)
         elif isinstance(res, str) and len(res) > max_chars and not _looks_like_raw_json(res):
-            return _truncate_middle(res, max_chars)
+            return _attach(_truncate_middle(res, max_chars))
     if not _external_profile():
         try:
             import gama_tool_paging as _PG
@@ -60,7 +133,7 @@ def cap_tool_result(harness, res, max_chars=None):
     # behavior (do not cut JSON from the middle and do not let TT truncate it without a marker).
     if isinstance(res, str) and len(res) > max_chars and _looks_like_raw_json(res):
         _cut = len(res) - max_chars
-        return res[:max_chars] + "\n... [TRUNCATED %d chars]" % _cut
+        return _attach(res[:max_chars] + "\n... [TRUNCATED %d chars]" % _cut)
     # TOOL_TRUNC_V1 (2026-11-14): verbatim-safe strukturno skracivanje PRE grubog cap-a.
     # Cuva brojeve/ID/kljuceve; ogranicava redove i duge stringove; log -> head+tail.
     try:
@@ -88,7 +161,7 @@ def cap_tool_result(harness, res, max_chars=None):
                     _cut = len(_v) - max_chars
                     res[_k] = _v[:max_chars] + "\n... [TRUNCATED %d chars]" % _cut
                 res["truncated"] = True
-        return res
+        return _attach(res)
     if isinstance(res, list):
         try:
             _blob = json.dumps(res, ensure_ascii=False, default=str)
@@ -100,13 +173,11 @@ def cap_tool_result(harness, res, max_chars=None):
             except Exception:
                 _avg = 200
             _n = max(50, min(len(res), max_chars // _avg))
-            return {"ok": True, "items": res[:_n], "truncated": True, "total": len(res)}
-        return res
+            return _attach({"ok": True, "items": res[:_n], "truncated": True, "total": len(res)})
+        return _attach(res)
     if isinstance(res, str) and len(res) > max_chars:
         if _truncate_middle_enabled() and not _looks_like_raw_json(res):
-            return _truncate_middle(res, max_chars)
+            return _attach(_truncate_middle(res, max_chars))
         _cut = len(res) - max_chars
-        return res[:max_chars] + "\n... [TRUNCATED %d chars]" % _cut
-    return res
-
-
+        return _attach(res[:max_chars] + "\n... [TRUNCATED %d chars]" % _cut)
+    return _attach(res)

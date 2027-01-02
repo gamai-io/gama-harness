@@ -1,4 +1,5 @@
 """Extracted _run_agent_p2 (GAMA_AGENT_LOOP_V1); live harness context resolved at call time."""
+from gama_core.llm.context_overflow import is_overflow, recover
 
 
 def run_agent_p2(harness, text, sid, max_steps=12, model=None, mode="write"):
@@ -294,9 +295,29 @@ def run_agent_p2(harness, text, sid, max_steps=12, model=None, mode="write"):
                 _m = (_r or {}).get("message") or {}
                 if _m or ("content" in (_r or {}) or "tool_calls" in (_r or {})):
                     break
+                _err_p2 = str((_r or {}).get("err") or (_r or {}).get("error") or "")
+                if _err_p2 and is_overflow(_err_p2) and _att < 2:
+                    _nm_p2, _oi_p2 = recover(msgs, model=_mdl_p2, level=min(3, _att + 1))
+                    if _oi_p2.get("changed"):
+                        msgs = _nm_p2
+                        try:
+                            log("CONTEXT_OVERFLOW_RETRY_V1 level=%s chars=%s->%s" % (
+                                _oi_p2.get("level"), _oi_p2.get("chars_before"),
+                                _oi_p2.get("chars_after")), "warn")
+                        except Exception:
+                            pass
+                        try:
+                            emit_event({"type": "context_overflow",
+                                        "level": _oi_p2.get("level"),
+                                        "chars_before": _oi_p2.get("chars_before"),
+                                        "chars_after": _oi_p2.get("chars_after"),
+                                        "sid": str(sid or "")})
+                        except Exception:
+                            pass
+                        continue
                 try:
                     log("P2_LLM_RETRY_V1: attempt=%d/3 sid=%s err=%s" % (
-                        _att + 1, str(sid)[:36], str((_r or {}).get("err") or (_r or {}).get("error") or "no_message")[:120]))
+                        _att + 1, str(sid)[:36], str(_err_p2 or "no_message")[:120]))
                 except Exception:
                     pass
                 if _att < 2:

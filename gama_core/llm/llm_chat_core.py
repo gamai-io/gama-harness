@@ -1,5 +1,6 @@
 """Extracted from gama_harness (_llm_chat_core) into gama_core.llm.llm_chat_core; live harness context resolved at call time."""
 from gama_core.llm.cache_telemetry import optional_cache_fields
+from gama_core.llm.context_overflow import is_overflow, recover
 
 
 def _llm_chat_core(harness, messages, tools=None, tool_choice=None, model=None, timeout=65, temperature=None, seed=None):
@@ -411,6 +412,33 @@ def _llm_chat_core(harness, messages, tools=None, tool_choice=None, model=None, 
                 last = "native adapter build (%s): %s" % (m, str(_ae)[:100])
                 continue
         _tmo = max(3, min(_slice, _DL - time.time()))
+        _ovf_max = 0
+        try:
+            if str(os.environ.get("GAMA_OVERFLOW_RETRY", "1")).strip().lower() not in ("0", "false", "off", "no"):
+                _ovf_max = max(0, int(os.environ.get("GAMA_OVERFLOW_RETRIES", "2") or 2))
+        except Exception:
+            _ovf_max = 2
+        _ovf_att = 0
+        def _ovf_rebuild(_new_msgs):
+            _me, _mc = _collapse_system_messages(_new_msgs, base=base, name=_pname, model=m)
+            if _is_local_p:
+                _me = _trim_messages_for_local(_me, max_chars=int(os.environ.get("GAMA_LOCAL_PROMPT_CHARS", "14000")))
+            _bd = dict(body)
+            _bd["messages"] = _me
+            _bd = _prompt_cache_apply(_bd, base, m, _me, _tools_eff)
+            _ur = url
+            _hd = headers
+            if _kind != "openai" and _PA is not None:
+                try:
+                    _ur, _bd, _hd = _PA.build_request(
+                        _kind, base, m, _me, _tools_eff,
+                        (tool_choice or "auto") if _tools_eff else None,
+                        max_tokens=_bd.get("max_tokens"),
+                        temperature=_bd.get("temperature"),
+                        key=key, stream=False)
+                except Exception:
+                    pass
+            return _me, _ur, _bd, _hd
         try:
             if _is_free_call:  # FREE_STABILITY_V1: semafor + 2 retry na 429/503/engine_error
                 if not _free_sem_acquire(_FREE_SEM_WAIT):
@@ -435,6 +463,38 @@ def _llm_chat_core(harness, messages, tools=None, tool_choice=None, model=None, 
                 _paid_att_s = 0
                 while True:
                     _code_s = int(getattr(r, "status_code", 200) or 200)
+                    if _code_s >= 400 and _ovf_att < _ovf_max:
+                        try:
+                            _txt_s = str(getattr(r, "text", "") or "")
+                        except Exception:
+                            _txt_s = ""
+                        if is_overflow(_txt_s, _code_s):
+                            try:
+                                r.close()
+                            except Exception:
+                                pass
+                            _nm_s, _oi_s = recover(messages, model=m, level=_ovf_att + 1)
+                            if _oi_s.get("changed"):
+                                messages = _nm_s
+                                _ovf_att += 1
+                                try:
+                                    log("CONTEXT_OVERFLOW_RETRY_V1 level=%s chars=%s->%s" % (
+                                        _oi_s.get("level"), _oi_s.get("chars_before"),
+                                        _oi_s.get("chars_after")), "warn")
+                                except Exception:
+                                    pass
+                                _msgs_eff, url, body, headers = _ovf_rebuild(messages)
+                                try:
+                                    _pck2 = body.get("prompt_cache_key") if isinstance(body, dict) else None
+                                    if _pck2:
+                                        _lc2 = getattr(harness, "_LLM_CTX", None)
+                                        if _lc2 is not None:
+                                            _lc2.tl_cache_key = str(_pck2)
+                                except Exception:
+                                    pass
+                                _tmo = max(3, min(_slice, _DL - time.time()))
+                                r = _llm_post(url, body, headers, _tmo)
+                                continue
                     if ((not _is_local_p) and _prov_retryable_status(_code_s)
                             and _paid_att_s < _prov_retry_attempts()):
                         _dly_s = _prov_backoff_delay(r, _paid_att_s)
@@ -547,6 +607,50 @@ def _llm_chat_core(harness, messages, tools=None, tool_choice=None, model=None, 
                 _rb = " | " + (getattr(e, "response", None).text or "")[:400]
             except Exception:
                 _rb = ""
+            # CONTEXT_OVERFLOW_V1: generic recovery before local-provider fallback.
+            try:
+                _resp_e = getattr(e, "response", None)
+                _st_e = 0
+                try:
+                    _st_e = int(getattr(_resp_e, "status_code", 0) or getattr(e, "status_code", 0) or 0)
+                except Exception:
+                    _st_e = 0
+                _txt_e = str(getattr(_resp_e, "text", "") or "") + " " + _rb
+                if _ovf_att < _ovf_max and is_overflow(_txt_e, _st_e or None):
+                    _nm_e, _oi_e = recover(messages, model=m, level=_ovf_att + 1)
+                    if _oi_e.get("changed"):
+                        messages = _nm_e
+                        _ovf_att += 1
+                        try:
+                            log("CONTEXT_OVERFLOW_RETRY_V1 level=%s chars=%s->%s" % (
+                                _oi_e.get("level"), _oi_e.get("chars_before"),
+                                _oi_e.get("chars_after")), "warn")
+                        except Exception:
+                            pass
+                        _msgs_eff2, _url2, _body2, _hdr2 = _ovf_rebuild(messages)
+                        _tmo2 = max(3, min(_slice, _DL - time.time()))
+                        _r_oe = _llm_post(_url2, _body2, _hdr2, _tmo2)
+                        _r_oe.raise_for_status()
+                        _jj_oe = _r_oe.json() or {}
+                        _msg_oe = None
+                        if _kind != "openai" and _PA is not None:
+                            _nmsg_oe, _u_oe, _nf_oe = _PA.parse_response(_kind, _jj_oe)
+                            try:
+                                _usage_add({"usage": _native_usage_openai(_u_oe), "model": m}, model=m)
+                            except Exception:
+                                pass
+                            _msg_oe = _fix_msg_encoding(_nmsg_oe or {})
+                        else:
+                            _ch_oe = _jj_oe.get("choices") or []
+                            if _ch_oe:
+                                _usage_add(_jj_oe, model=m)
+                                _msg_oe = _fix_msg_encoding(_ch_oe[0].get("message") or {})
+                        if _msg_oe:
+                            DEAD_UNTIL.pop(_dk, None)
+                            return {"ok": True, "message": _msg_oe, "via": m,
+                                    "provider": p.get("name")}
+            except Exception:
+                pass
             try:
                 if _is_local_p and body.get("tools"):
                     _low_e = (str(e) + " " + _rb).lower()

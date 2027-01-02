@@ -1,5 +1,6 @@
 """Extracted from gama_harness (gama_models_stream); live harness context resolved at call time."""
 from gama_core.llm.cache_telemetry import optional_cache_fields
+from gama_core.llm.context_overflow import is_overflow, recover
 
 
 def models_map_stream_once(harness, rm, model, messages, tools=None, tool_choice=None, timeout=65,
@@ -92,18 +93,60 @@ def models_map_stream_once(harness, rm, model, messages, tools=None, tool_choice
         headers["Authorization"] = "Bearer " + str(rm.get("key"))
     if "opencode.ai" in str(url or "").lower() or "opencode.ai" in str(rm.get("base") or "").lower():
         headers["x-opencode-session"] = str(_cur_sid_now() or "gama-harness")[:64] or "gama-harness"
+    _ovf_max_m = 0
     try:
-        r = _llm_post_stream(url, body, headers, (10, timeout))
-    except Exception as _e:
-        return {"ok": False, "err": "models_map: %s" % str(_e)[:160], "model": _actual,
-                "provider": _prov, "requested": model}
-    _code = int(getattr(r, "status_code", 200) or 200)
-    if _code >= 400:
-        _txt = ""
+        if str(os.environ.get("GAMA_OVERFLOW_RETRY", "1")).strip().lower() not in ("0", "false", "off", "no"):
+            _ovf_max_m = max(0, int(os.environ.get("GAMA_OVERFLOW_RETRIES", "2") or 2))
+    except Exception:
+        _ovf_max_m = 2
+    _ovf_att_m = 0
+    while True:
         try:
-            _txt = str(getattr(r, "text", "") or "")[:500]
-        except Exception:
-            pass
+            r = _llm_post_stream(url, body, headers, (10, timeout))
+        except Exception as _e:
+            return {"ok": False, "err": "models_map: %s" % str(_e)[:160], "model": _actual,
+                    "provider": _prov, "requested": model}
+        _code = int(getattr(r, "status_code", 200) or 200)
+        _txt = ""
+        if _code >= 400:
+            try:
+                _txt = str(getattr(r, "text", "") or "")[:500]
+            except Exception:
+                pass
+            if _ovf_att_m < _ovf_max_m and is_overflow(_txt, _code):
+                try:
+                    r.close()
+                except Exception:
+                    pass
+                _nm_m, _oi_m = recover(messages, model=_actual, level=_ovf_att_m + 1)
+                if _oi_m.get("changed"):
+                    messages = _nm_m
+                    _ovf_att_m += 1
+                    try:
+                        log("CONTEXT_OVERFLOW_RETRY_V1 level=%s chars=%s->%s" % (
+                            _oi_m.get("level"), _oi_m.get("chars_before"),
+                            _oi_m.get("chars_after")), "warn")
+                    except Exception:
+                        pass
+                    _sm_eff, _sm_col = _collapse_system_messages(
+                        messages, base=_base_m, name=_prov, model=_actual)
+                    if _loc_m:
+                        _sm_eff = _trim_messages_for_local(
+                            _sm_eff, max_chars=int(os.environ.get("GAMA_LOCAL_PROMPT_CHARS", "14000")))
+                    body = dict(body)
+                    body["messages"] = _sm_eff
+                    body = _prompt_cache_apply(body, _base_m, _actual, _sm_eff, _tl_m)
+                    try:
+                        _pck_m2 = body.get("prompt_cache_key") if isinstance(body, dict) else None
+                        if _pck_m2:
+                            _lc_m2 = getattr(harness, "_LLM_CTX", None)
+                            if _lc_m2 is not None:
+                                _lc_m2.tl_cache_key = str(_pck_m2)
+                    except Exception:
+                        pass
+                    continue
+        break
+    if _code >= 400:
         if _loc_m:
             _low_m = (str(_code) + " " + _txt).lower()
             if any(k in _low_m for k in ("context", "token", "too long", "maximum", "exceed", "n_ctx",

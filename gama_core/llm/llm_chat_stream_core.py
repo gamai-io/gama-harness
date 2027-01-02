@@ -1,5 +1,6 @@
 """Extracted from gama_harness (_llm_chat_stream_core) into gama_core.llm.llm_chat_stream_core; live harness context resolved at call time."""
 from gama_core.llm.cache_telemetry import optional_cache_fields
+from gama_core.llm.context_overflow import is_overflow, recover
 
 
 def _llm_chat_stream_core(harness, messages, tools=None, tool_choice=None, model=None, timeout=65, on_content=None, on_reason=None, temperature=None, seed=None):
@@ -293,6 +294,33 @@ def _llm_chat_stream_core(harness, messages, tools=None, tool_choice=None, model
             headers["Authorization"] = "Bearer " + key
         if "opencode.ai" in str(base or "").lower():
             headers["x-opencode-session"] = str(_cur_sid_now() or "gama-harness")[:64] or "gama-harness"
+        _ovf_max_s = 0
+        try:
+            if str(os.environ.get("GAMA_OVERFLOW_RETRY", "1")).strip().lower() not in ("0", "false", "off", "no"):
+                _ovf_max_s = max(0, int(os.environ.get("GAMA_OVERFLOW_RETRIES", "2") or 2))
+        except Exception:
+            _ovf_max_s = 2
+        _ovf_att_s = 0
+        def _ovf_rebuild_s(_new_msgs):
+            _me, _mc = _collapse_system_messages(_new_msgs, base=base, name=_pname, model=m)
+            if _is_local_s:
+                _me = _trim_messages_for_local(_me, max_chars=int(os.environ.get("GAMA_LOCAL_PROMPT_CHARS", "14000")))
+            _bd = dict(body)
+            _bd["messages"] = _me
+            _bd = _prompt_cache_apply(_bd, base, m, _me, _tools2_eff)
+            _ur = url
+            _hd = headers
+            if _kind2 != "openai" and _PA is not None:
+                try:
+                    _ur, _bd, _hd = _PA.build_request(
+                        _kind2, base, m, _me, _tools2_eff,
+                        (tool_choice or "auto") if _tools2_eff else None,
+                        max_tokens=_bd.get("max_tokens"),
+                        temperature=_bd.get("temperature"),
+                        key=key, stream=True)
+                except Exception:
+                    pass
+            return _me, _ur, _bd, _hd
         if _kind2 != "openai" and _PA is not None:
             try:
                 url, body, headers = _PA.build_request(
@@ -317,6 +345,36 @@ def _llm_chat_stream_core(harness, messages, tools=None, tool_choice=None, model
             while True:
                 r = _llm_post_stream(url, body, headers, (10, _read_to))
                 _code = int(getattr(r, "status_code", 200) or 200)
+                if _code >= 400 and _ovf_att_s < _ovf_max_s:
+                    try:
+                        _txt_s = str(getattr(r, "text", "") or "")
+                    except Exception:
+                        _txt_s = ""
+                    if is_overflow(_txt_s, _code):
+                        try:
+                            r.close()
+                        except Exception:
+                            pass
+                        _nm_s, _oi_s = recover(messages, model=m, level=_ovf_att_s + 1)
+                        if _oi_s.get("changed"):
+                            messages = _nm_s
+                            _ovf_att_s += 1
+                            try:
+                                log("CONTEXT_OVERFLOW_RETRY_V1 level=%s chars=%s->%s" % (
+                                    _oi_s.get("level"), _oi_s.get("chars_before"),
+                                    _oi_s.get("chars_after")), "warn")
+                            except Exception:
+                                pass
+                            _msgs2_eff, url, body, headers = _ovf_rebuild_s(messages)
+                            try:
+                                _pck_s = body.get("prompt_cache_key") if isinstance(body, dict) else None
+                                if _pck_s:
+                                    _lc_s = getattr(harness, "_LLM_CTX", None)
+                                    if _lc_s is not None:
+                                        _lc_s.tl_cache_key = str(_pck_s)
+                            except Exception:
+                                pass
+                            continue
                 if _is_free_call2 and _code in (429, 503) and _att < len(_FREE_RETRY_DELAYS):
                     _ra_sf = _retry_after_s(r, None)
                     try:

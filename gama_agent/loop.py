@@ -5,6 +5,7 @@ No dependency on the monolith: `llm_fn(messages, tools)` and `tool_fn(name, args
 This is the contract for the future `/chat` v2 path; the old monolith remains the fallback.
 """
 import contextlib
+import copy
 import contextvars as _cvctx
 import json
 import os
@@ -16,6 +17,7 @@ import concurrent.futures as _cfut
 from .types import LoopBudget, TurnResult
 from . import verification
 from .context import compact_messages
+from gama_core.llm.context_overflow import is_overflow, recover
 try:
     import gama_cache_health as _cache_health
 except Exception:
@@ -693,6 +695,7 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
     _pers_continued = 0
     _pers_max_cont = 2
     _media_retries = 0
+    _ovf_retries = 0
     _pguard = _PPG.PrefixGuard() if _PPG is not None else None
     _prefix_changes = 0
     _cond_cooldown = 0
@@ -713,15 +716,71 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
             _hist_keep = max(4, min(128, int(os.environ.get("GAMA_P2_HIST_KEEP", "32") or "32")))
         except Exception:
             _hist_keep = 32
-        for _hm in list(history)[-_hist_keep:]:
-            if not isinstance(_hm, dict) or not _hm.get("content"):
+        _raw_hist = list(history)[-_hist_keep:]
+        _hi = 0
+        while _hi < len(_raw_hist):
+            _hm = _raw_hist[_hi]
+            if not isinstance(_hm, dict):
+                _hi += 1
                 continue
             _hrole = _hm.get("role")
-            _hcont = str(_hm.get("content"))
+            _hcont = _hm.get("content")
+            if _hrole == "assistant" and _hm.get("tool_calls"):
+                # Pair-preserving history slice: keep assistant tool_calls only when
+                # ALL matching tool responses immediately follow it.
+                try:
+                    _tcs = _hm.get("tool_calls") or []
+                    _tc_ids = [str(_tc.get("id") or "") for _tc in _tcs if isinstance(_tc, dict)]
+                    _need_ids = set(_tc_ids)
+                    _tcs_wellformed = (isinstance(_tcs, list) and len(_tcs) > 0
+                                       and len(_tc_ids) == len(_tcs)
+                                       and all(_tc_ids) and len(_need_ids) == len(_tc_ids))
+                except Exception:
+                    _tcs, _need_ids, _tcs_wellformed = [], set(), False
+                _hj = _hi + 1
+                _pair_tools = []
+                _got_ids = []
+                _pair_ok = True
+                while (_hj < len(_raw_hist) and isinstance(_raw_hist[_hj], dict)
+                       and _raw_hist[_hj].get("role") == "tool"):
+                    _tm = _raw_hist[_hj]
+                    _tid = str(_tm.get("tool_call_id") or "")
+                    _tcont = _tm.get("content")
+                    if not _tid or not _tcont:
+                        _pair_ok = False
+                        _hj += 1
+                        continue
+                    _got_ids.append(_tid)
+                    _htmsg = {"role": "tool", "content": str(_tcont)[:3000],
+                              "tool_call_id": _tid}
+                    if _tm.get("name"):
+                        _htmsg["name"] = _tm.get("name")
+                    _pair_tools.append(_htmsg)
+                    _hj += 1
+                if (_tcs_wellformed and _pair_ok and len(_got_ids) == len(_need_ids)
+                        and set(_got_ids) == _need_ids and len(_pair_tools) == len(_need_ids)):
+                    try:
+                        _ah = {"role": "assistant", "content": str(_hcont or "")[:3000],
+                               "tool_calls": copy.deepcopy(_tcs)}
+                    except Exception:
+                        _ah = None
+                    if _ah is not None:
+                        messages.append(_ah)
+                        messages.extend(_pair_tools)
+                _hi = _hj
+                continue
+            if _hrole == "tool":
+                _hi += 1  # orphan tool response (window started mid-pair)
+                continue
+            if not _hcont:
+                _hi += 1
+                continue
+            _hcont = str(_hcont)
             if _hrole in ("user", "assistant"):
                 messages.append({"role": _hrole, "content": _hcont[:3000]})
             elif _hrole == "system" and (_hcont.startswith("SAZETAK") or _hcont.startswith("[compact]") or _hcont.startswith("CROSS-SESSION")):
                 messages.append({"role": "system", "content": _hcont[:4000]})
+            _hi += 1
     messages.append({"role": "user", "content": str(text or "")})
     with contextlib.suppress(Exception):
         if _hill_climb_applicable(text, hint, code_task=code_task, write_intent=write_intent,
@@ -1061,7 +1120,39 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
         _pg(b, phase="llm", llm_started_ts=time.time(), steps=steps)
         try:
             _tllm = time.time()
-            resp = llm_fn(messages, tools or []) or {}
+            _ovf_cap = 2
+            try:
+                if str(os.environ.get("GAMA_OVERFLOW_RETRY", "1")).strip().lower() in ("0", "false", "off", "no"):
+                    _ovf_cap = 0
+                else:
+                    _ovf_cap = max(0, int(os.environ.get("GAMA_OVERFLOW_RETRIES", "2") or 2))
+            except Exception:
+                _ovf_cap = 2
+            while True:
+                resp = llm_fn(messages, tools or []) or {}
+                _ovf_msg = ""
+                if isinstance(resp, dict):
+                    _ovf_msg = str(resp.get("error") or resp.get("err") or "")
+                if (not _ovf_msg) or _ovf_retries >= _ovf_cap:
+                    break
+                try:
+                    _ovf_hit = is_overflow(_ovf_msg)
+                except Exception:
+                    _ovf_hit = False
+                if not _ovf_hit:
+                    break
+                _nm_o, _oi_o = recover(messages, model=model, level=_ovf_retries + 1)
+                if not _oi_o.get("changed"):
+                    break
+                messages = _nm_o
+                _ovf_retries += 1
+                try:
+                    if emit:
+                        emit("context_overflow", {"level": _oi_o.get("level"),
+                                                  "chars_before": _oi_o.get("chars_before"),
+                                                  "chars_after": _oi_o.get("chars_after")})
+                except Exception:
+                    pass
             _llm_s += time.time() - _tllm
         except Exception as e:
             if _media_rec is not None and _media_retries < 2:
