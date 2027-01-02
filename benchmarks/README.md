@@ -48,16 +48,19 @@ startup banner use it, defaulting to `local-coding-v1` when absent.
 ## SWE-bench Verified mini20 env specs
 
 `benchmarks/swebench_env_specs.json` configures all **20/20** mini20 instances.
-Live validation status (2027-01-02, local host-venv prepare/live): **15/20 validated**
-(13 via `--live --prepare-only`: `mwaskom__seaborn-3069/3187`,
+Live validation status (2027-01-02, local host-venv prepare/live): **17/20 validated**
+(15 via `--live --prepare-only`: `mwaskom__seaborn-3069/3187`,
 `psf__requests-1142/1766/1921/2317/2931/5414/6028`,
-`pytest-dev__pytest-10051/10081/5262/5809`; plus 2 previously live-verified:
+`pytest-dev__pytest-10051/10081/5262/5631/5787/5809`; plus 2 previously live-verified:
 `pallets__flask-5014` resolved and `pytest-dev__pytest-10356` unresolved).
-**5 remain unverified/invalid_baseline** and need follow-up spec/test-harness work:
-`psf__requests-1724` (baseline F2P already passes locally), `pylint-dev__pylint-4551`,
-`pylint-dev__pylint-4604`, `pytest-dev__pytest-5631`, `pytest-dev__pytest-5787`
-(legacy pytest/astroid collection failures). Older specs were pinned to Python 3.9
-and `setuptools<70` where needed. Validate offline with:
+**3 remain unverified/invalid_baseline** due manifest/test-harness quirks:
+`psf__requests-1724` (baseline F2P nodeids already pass locally; manifest F2P list
+does not include the added `test_unicode_method_name`), `pylint-dev__pylint-4551`
+and `pylint-dev__pylint-4604` (manifest F2P contains truncated parametrized nodeids
+with spaces / collection-time missing-symbol imports). Older specs were pinned to
+Python 3.9 and `setuptools<70` where needed; `_parse_pytest_output` now parses the
+outer final pytest summary line (handles "seconds" wording and ignores nested
+captured pytest output). Validate offline with:
 
 ```bash
 python3 benchmarks/swebench_adapter.py --dry-run --out /tmp/swe_dry.json

@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "suite": "swebench-verified-mini20",
+  "mode": "live-local-grader",
+  "dataset": "princeton-nlp/SWE-bench_Verified",
+  "split": "test",
+  "model": "deepseek-flash",
+  "server": {
+    "version": "2.18.5",
+    "build": "269f8d9ab24239c3"
+  },
+  "config": {
+    "model": "deepseek-flash",
+    "tool_mode": "code",
+    "permission_mode": "yolo",
+    "timeout_s": 180.0,
+    "test_timeout_s": 90.0,
+    "prepare_only": false,
+    "predictions_out": true
+  },
+  "provenance": {
+    "runner": "benchmarks/swebench_adapter.py",
+    "runner_sha256": "82499810120d83b21a71422446e9ec29f76a2369717fe48f6becd75cb6c0b666",
+    "manifest_sha256": "f868f42d1b37f051573b34f1ac2495e16a899caadbae6653c7b4756627416fb6",
+    "env_specs_sha256": "e34d71c8259654beabdb5785c6f49fef94c3ca9aa7412d7efe3d136b48c6a8eb",
+    "python": "3.12.3",
+    "git_commit": "53c6b19acfd1f3043e2208fa8c41c4dfb85fb306",
+    "command": [
+      "--live",
+      "--only",
+      "psf__requests-5414",
+      "--model",
+      "deepseek-flash",
+      "--timeout",
+      "180",
+      "--test-timeout",
+      "90",
+      "--url",
+      "[REDACTED]",
+      "--token",
+      "[REDACTED]",
+      "--out",
+      "[REDACTED]",
+      "--predictions-out",
+      "[REDACTED]"
+    ]
+  },
+  "summary": {
+    "resolved": 0,
+    "unresolved": 1,
+    "errors": 0,
+    "env_skipped": 0,
+    "prepared": 0,
+    "total": 1,
+    "resolved_rate": 0.0
+  },
+  "results": [
+    {
+      "instance_id": "psf__requests-5414",
+      "repo": "psf/requests",
+      "status": "unresolved",
+      "f2p_passed": 1,
+      "f2p_total": 1,
+      "p2p_ok": false,
+      "p2p_passed": 0,
+      "p2p_total": 130,
+      "agent_ms": 135593,
+      "patch_bytes": 569,
+      "tests_tampered": false,
+      "prediction_written": true,
+      "error_kind": "p2p_failed",
+      "baseline_f2p_rc": 1,
+      "baseline_f2p_failed": true,
+      "p2p_rc": 4
+    }
+  ],
+  "predictions_write_error": null,
+  "complete": true,
+  "duration_ms": 141808,
+  "sanitized": true,
+  "limits": "local host-venv grader approximation; not official SWE-bench Docker harness; not a leaderboard"
+}

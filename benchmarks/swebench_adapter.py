@@ -525,9 +525,24 @@ def apply_patch_to_repo(repo_dir, patch_text):
 
 
 def _parse_pytest_output(output):
+    """Parse pytest counts from the final summary line (ignore nested captured output)."""
     passed = failed = errors = 0
+    text = output or ""
+    summary = ""
+    try:
+        for line in reversed(text.splitlines()):
+            s = line.strip()
+            if not s:
+                continue
+            if re.search(r"\bin\s+[0-9]+(?:\.[0-9]+)?\s*(?:s|seconds?)\b", s) and re.search(
+                    r"\b(?:passed|failed|errors?)\b", s):
+                summary = s
+                break
+    except Exception:
+        summary = ""
+    target = summary or text
     for key, rx in PYTEST_SUMMARY_RE.items():
-        matches = rx.findall(output or "")
+        matches = rx.findall(target)
         if matches:
             try:
                 val = int(matches[-1])
