@@ -1,4 +1,31 @@
 """Extracted from gama_harness (gama_session_ops); live harness context resolved at call time."""
+import threading as _threading
+
+from gama_core.sessions.compact_policy import (
+    cooldown_from_env as _cooldown_env,
+    decide_compact as _decide_compact,
+    inflight_ttl_from_env as _inflight_ttl_env,
+    min_new_msgs_from_env as _min_new_env,
+    pct_trigger_from_env as _pct_trigger_env,
+)
+
+_COMPACT_GUARD_LOCK = _threading.RLock()
+
+
+def _guard_state(h):
+    try:
+        with _COMPACT_GUARD_LOCK:
+            inf = getattr(h, "_COMPACT_INFLIGHT", None)
+            if not isinstance(inf, dict):
+                inf = {}
+                setattr(h, "_COMPACT_INFLIGHT", inf)
+            last = getattr(h, "_COMPACT_LAST", None)
+            if not isinstance(last, dict):
+                last = {}
+                setattr(h, "_COMPACT_LAST", last)
+            return inf, last
+    except Exception:
+        return None, None
 
 
 def sess_compact(harness, sid, force=False):
@@ -32,6 +59,7 @@ def sess_compact(harness, sid, force=False):
     log = h.log
     os = h.os
     time = h.time
+    _owned = False
     try:
         _d = _sess_deque(sid)
         _msgs = list(_d)
@@ -45,15 +73,59 @@ def sess_compact(harness, sid, force=False):
             _cpr = {}
         _win = int(_cpr.get("window") or _context_window(_sess_model_get(sid) or str(CONFIG.get("model") or "")) or 0)
         _pct = float(_cpr.get("pct") or (100.0 * _toks / _win if _win else 0.0))
-        if not force and not (len(_msgs) > _n or _toks > _m or _pct >= 80.0):
+        try:
+            _ptrg = _pct_trigger_env(os.environ)
+        except Exception:
+            _ptrg = 80.0
+        _dec = _decide_compact(len(_msgs), _toks, _pct, _n, _m, force=force,
+                               keep_last=20, min_messages=21, pct_trigger=_ptrg)
+        if not _dec.get("should_compact"):
+            if _dec.get("reason") == "too_few":
+                return {"ok": True, "compacted": False, "before": len(_msgs), "after": len(_msgs),
+                        "tokens": _toks, "pct": round(_pct, 1), "threshold": _m, "window": _win,
+                        "reason": "too few messages to summarize"}
             return {"ok": True, "compacted": False, "before": len(_msgs),
                     "after": len(_msgs), "tokens": _toks, "pct": round(_pct, 1), "threshold": _m, "window": _win}
-        if len(_msgs) <= 21:
-            return {"ok": True, "compacted": False, "before": len(_msgs), "after": len(_msgs),
-                    "tokens": _toks, "pct": round(_pct, 1), "threshold": _m, "window": _win,
-                    "reason": "too few messages to summarize"}
-        _keep = _msgs[-20:]
-        _old = _msgs[:-20]
+        _sid_key = str(sid or "default")
+        _inflight, _last_map = _guard_state(h)
+        if not force and _last_map is not None:
+            _last = _last_map.get(_sid_key)
+            if isinstance(_last, dict):
+                try:
+                    _cd = _cooldown_env(os.environ)
+                except Exception:
+                    _cd = 60.0
+                _el = time.time() - float(_last.get("ts") or 0)
+                if _cd > 0 and _el < _cd:
+                    return {"ok": True, "compacted": False, "skipped": True, "reason": "cooldown",
+                            "before": len(_msgs), "after": len(_msgs), "tokens": _toks,
+                            "pct": round(_pct, 1), "threshold": _m, "window": _win}
+                try:
+                    _mn = _min_new_env(os.environ)
+                except Exception:
+                    _mn = 2
+                if _mn > 0 and (len(_msgs) - int(_last.get("after_count") or 0)) < _mn:
+                    return {"ok": True, "compacted": False, "skipped": True,
+                            "reason": "min_new_messages", "before": len(_msgs),
+                            "after": len(_msgs), "tokens": _toks, "pct": round(_pct, 1),
+                            "threshold": _m, "window": _win}
+        if _inflight is not None:
+            with _COMPACT_GUARD_LOCK:
+                if _sid_key in _inflight:
+                    try:
+                        _ittl = _inflight_ttl_env(os.environ)
+                    except Exception:
+                        _ittl = 120.0
+                    _age = time.time() - float(_inflight.get(_sid_key) or 0)
+                    if _ittl <= 0 or _age < _ittl:
+                        return {"ok": True, "compacted": False, "skipped": True, "reason": "in_flight",
+                                "before": len(_msgs), "after": len(_msgs), "tokens": _toks,
+                                "pct": round(_pct, 1), "threshold": _m, "window": _win}
+                _inflight[_sid_key] = time.time()
+                _owned = True
+        _keep_n = int(_dec.get("keep_last", 20) or 0)
+        _keep = _msgs[-_keep_n:] if _keep_n > 0 else []
+        _old = _msgs[:len(_msgs) - len(_keep)] if _keep else list(_msgs)
         _summary, _how = _compact_summary_text(_old)
         try:
             _oldtxt = "\n".join(str(m.get("content") or "") for m in _old if isinstance(m, dict))
@@ -167,10 +239,22 @@ def sess_compact(harness, sid, force=False):
                         "active": _actw_c})
         except Exception:
             pass
+        if _inflight is not None and _owned:
+            with _COMPACT_GUARD_LOCK:
+                _inflight.pop(_sid_key, None)
+        if _last_map is not None:
+            _last_map[_sid_key] = {"ts": time.time(), "after_count": len(_new),
+                                   "tokens": _toks, "pct": _pct}
         return {"ok": True, "compacted": True, "before": len(_msgs), "after": len(_new),
                 "removed": len(_old), "how": _how, "tokens_before": _toks,
                 "threshold": _m, "window": _win, "pct": round(_pct, 1)}
     except Exception as _e:
+        try:
+            if _owned and "_inflight" in locals() and _inflight is not None and "_sid_key" in locals():
+                with _COMPACT_GUARD_LOCK:
+                    _inflight.pop(_sid_key, None)
+        except Exception:
+            pass
         return {"ok": False, "err": "compact: %s" % str(_e)[:160]}
 
 

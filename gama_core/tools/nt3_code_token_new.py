@@ -15,6 +15,18 @@ def _nt3_code_token_new(harness, tools=None, sid=""):
     if tools:
         _want = set(str(x).strip() for x in tools if str(x).strip())
         _allow = _allow & _want if _want else set()
+    try:
+        from gama_core.agent.code_mode_callbacks import enabled_callback_names as _ecb
+        _cb_names = sorted(set(_ecb(h)) & {"llm"})
+    except Exception:
+        _cb_names = []
+    try:
+        import os as _os
+        _cb_max = max(0, min(50, int(_os.environ.get("GAMA_CODE_MODE_SCRIPT_CB_MAX", "8") or 8)))
+    except Exception:
+        _cb_max = 8
+    if _cb_max < 0:
+        _cb_max = 0
     _now = time.time()
     with _NT3_CODE_TOK_LOCK:
         for _k in [k for k, v in _NT3_CODE_TOKENS.items() if float(v.get("exp") or 0) < _now]:
@@ -24,6 +36,7 @@ def _nt3_code_token_new(harness, tools=None, sid=""):
         except Exception:
             _owner_tok = ""
         _NT3_CODE_TOKENS[_tok] = {"exp": _now + 600, "tools": _allow, "sid": str(sid or "")[:120],
-                                  "owner_tok": _owner_tok, "used": 0}
+                                  "owner_tok": _owner_tok, "used": 0,
+                                  "callbacks": _cb_names, "cb_used": 0, "cb_max": _cb_max}
     return _tok, _allow
 

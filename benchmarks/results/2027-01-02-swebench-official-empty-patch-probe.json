@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "mode": "run",
+  "suite": "swebench-verified-mini20-official-docker-crosscheck",
+  "run_id": "probe197",
+  "dataset_name": "princeton-nlp/SWE-bench_Verified",
+  "manifest": {
+    "path": "/root/work/gama-harness-release/benchmarks/swebench_verified_mini20.json",
+    "sha256": "f868f42d1b37f051573b34f1ac2495e16a899caadbae6653c7b4756627416fb6",
+    "dataset": "princeton-nlp/SWE-bench_Verified",
+    "split": "test",
+    "count": 20,
+    "instance_ids_sha256": "6000da07bc6f9133e93421d427719cfddd0dce86a69dbd608c00ab681d3f1c60"
+  },
+  "predictions": {
+    "path": "/tmp/opencode/pred_one.jsonl",
+    "count": 1,
+    "instance_ids": [
+      "mwaskom__seaborn-3069"
+    ],
+    "model_names": [
+      "gamacode-batch197-probe"
+    ],
+    "missing_patches": [
+      "mwaskom__seaborn-3069"
+    ],
+    "unknown": []
+  },
+  "docker": {
+    "available": true,
+    "version": "Docker version 29.1.3, build 29.1.3-0ubuntu3~24.04.2",
+    "daemon_ok": true
+  },
+  "swebench": {
+    "installed": true,
+    "version": "5.0.2"
+  },
+  "command": [
+    "/tmp/opencode/swebench-venv/bin/python",
+    "-m",
+    "swebench.harness.run_evaluation",
+    "--dataset_name",
+    "princeton-nlp/SWE-bench_Verified",
+    "--predictions_path",
+    "/tmp/opencode/pred_one.jsonl",
+    "--max_workers",
+    "4",
+    "--run_id",
+    "probe197",
+    "--instance_ids",
+    "mwaskom__seaborn-3069"
+  ],
+  "complete": true,
+  "exit_code": 0,
+  "timed_out": false,
+  "timeout_s": 90.0,
+  "wall_ms": 35441,
+  "output_tail": "Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.\nNo instances to run.\nTotal instances: 1\nInstances submitted: 1\nInstances completed: 0\nInstances incomplete: 0\nInstances resolved: 0\nInstances unresolved: 0\nInstances with likely infrastructure failures: 0\nInstances with ambiguous failures: 0\nInstances with empty patches: 1\nInstances with errors: 0\nUnstopped containers: 0\nUnremoved images: 0\nReport written to gamacode-batch197-probe.probe197.json\n",
+  "limits": "official SWE-bench Docker harness cross-check plan; not a leaderboard; official grader requires swebench package + Docker images + network",
+  "notes": [
+    "Dry-run only validates local inputs/tools and prints a plan; it does not execute the official harness or produce scores.",
+    "Official scoring requires the `swebench` Python package (`pip install swebench`), a working Docker daemon, and network access to download datasets/images.",
+    "Any official results must come from the `swebench.harness.run_evaluation` output; this helper never fabricates scores or leaderboard claims.",
+    "Subprocesses run with a scrubbed environment (GAMA*/token-like variables removed)."
+  ],
+  "sanitized": true
+}

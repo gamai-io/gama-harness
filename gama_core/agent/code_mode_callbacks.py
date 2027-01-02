@@ -43,7 +43,17 @@ def make_llm_callback(harness):
                 tmo = 60.0
             kw = {"tools": None, "timeout": tmo, "temperature": 0.0}
             if model:
-                kw["model"] = str(model)[:80]
+                _mv = str(model)[:80]
+                _val = getattr(h, "_model_override_validate", None)
+                if callable(_val):
+                    try:
+                        _norm = _val(_mv)
+                        if not _norm:
+                            return {"ok": False, "err": "unknown model", "model": _mv}
+                        _mv = str(_norm)
+                    except Exception:
+                        return {"ok": False, "err": "invalid model", "model": _mv}
+                kw["model"] = _mv
             res = llm_chat(msgs, **kw)
             if not isinstance(res, dict):
                 res = {"ok": bool(res), "text": str(res)}

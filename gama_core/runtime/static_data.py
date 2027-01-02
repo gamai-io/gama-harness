@@ -356,6 +356,42 @@ def api_fetch(url, method="GET", body=None):
     return gama_api(method, str(url or ""), body)
 
 
+def llm(prompt, system=None, model=None, timeout_s=None):
+    """Opt-in LLM poziv iz code_mode skripte (samo ako token ima llm callback)."""
+    _b = {"prompt": str(prompt or "")}
+    if system is not None:
+        _b["system"] = str(system)
+    if model is not None:
+        _b["model"] = str(model)
+    if timeout_s is not None:
+        _b["timeout_s"] = timeout_s
+    _payload = _cj.dumps({"method": "POST", "path": "/callbacks/llm", "body": _b}).encode("utf-8")
+    _req = _cu.Request(_URL + "/code/api", data=_payload, method="POST",
+                       headers={"Content-Type": "application/json", "X-Gama-Code-Token": _TOKEN})
+    try:
+        _tmo = float(timeout_s if timeout_s is not None else 30)
+    except Exception:
+        _tmo = 30.0
+    _tmo = max(5.0, min(125.0, _tmo + 5.0))
+    try:
+        with _cu.urlopen(_req, timeout=_tmo) as _r:
+            _raw = _r.read().decode("utf-8", "replace")
+        _j = _cj.loads(_raw)
+        return _j if isinstance(_j, dict) else {"ok": True, "result": _j}
+    except _cu.HTTPError as _he:
+        try:
+            _rawe = _he.read().decode("utf-8", "replace")
+            _je = _cj.loads(_rawe)
+            if isinstance(_je, dict):
+                return _je
+        except Exception:
+            pass
+        return {"ok": False, "status": int(getattr(_he, "code", 0) or 0),
+                "err": "llm: HTTP %s" % getattr(_he, "code", "?")}
+    except Exception as _e:
+        return {"ok": False, "err": "llm: %s" % str(_e)[:300]}
+
+
 # ---- korisnicki kod ----
 '''
 

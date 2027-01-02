@@ -2045,6 +2045,13 @@ class _ExtractedHarnessHandlerMethods:
                 return
             if not isinstance(_cb, dict):
                 return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
+            if str(_cb.get("path") or "") == "/callbacks/llm":
+                if str(_cb.get("method") or "").upper() != "POST":
+                    return _http_json(self, 403, {"ok": False, "err": "callbacks require POST"})
+                from gama_core.tools.code_callback_exec import code_callback_exec as _cce
+                _cst, _cout = _cce(harness, _ctok_c, "/callbacks/llm", _cb.get("body"),
+                                   info=_cinfo_c, method=_cb.get("method"))
+                return _http_json(self, _cst, _cout)
             _cst, _cout = _code_api_exec(_cinfo_c, _cb.get("method") or "GET",
                                          _cb.get("path") or "", _cb.get("body"))
             return _http_json(self, _cst, _cout)
@@ -4615,11 +4622,13 @@ class _ExtractedHarnessHandlerMethods:
                 _set_cur_sid(sid)
             except Exception:
                 pass
+            _early_compacted = False
             try:  # AUTO_COMPACT_EARLY_V1: compact at >=80% context even for fastpath/entry replies
                 _t0ce = str(text or "").strip()
                 if _t0ce and not _t0ce.startswith("/") and not (body or {}).get("resume") and not _harbor_bridge_active(sid):
                     _acc_e0 = _sess_compact(sid)
                     if _acc_e0.get("compacted"):
+                        _early_compacted = True
                         log("AUTO_COMPACT_EARLY_V1 sid=%s %s -> %s (%s, pct=%s)" % (
                             str(sid)[:40], _acc_e0.get("before"), _acc_e0.get("after"),
                             _acc_e0.get("how"), _acc_e0.get("pct")))
@@ -5569,7 +5578,10 @@ class _ExtractedHarnessHandlerMethods:
             _set_cur_sid(sid)  # STREAM_SID_SCOPE_V1
             _rw_id = None
             try:
-                _acc = _sess_compact(sid)
+                if _early_compacted:
+                    _acc = {"ok": True, "compacted": False, "skipped": True, "reason": "early_compacted"}
+                else:
+                    _acc = _sess_compact(sid)
                 try:
                     _cpr = _ctx_pressure(sid)
                     if float(_cpr.get("pct") or 0) >= float(os.environ.get("GAMA_CTX_WARN_PCT", "70")):

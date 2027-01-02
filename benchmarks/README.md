@@ -250,3 +250,8 @@ server version/build, model and date so they can be reproduced.
   modifying the bundled test script, but is not a full sandbox.
 - The suite is tiny and synthetic; it is a smoke test for edit/test loops, not a
   measure of general software-engineering ability or a model leaderboard.
+
+
+Official SWE-bench Docker harness probe (2027-01-02, `swebench` 5.0.2 in temporary venv): `benchmarks/swebench_docker_grader.py --run` executed the official `swebench.harness.run_evaluation` with an empty-patch prediction for `mwaskom__seaborn-3069` (harness rc=0; 1 empty patch, 0 resolved/unresolved). This is pipeline/preflight evidence only, not a score; sanitized report: `benchmarks/results/2027-01-02-swebench-official-empty-patch-probe.json`. Official images are not cached locally yet.
+
+Terminal-Bench package probe (2027-01-02): `terminal-bench==0.2.18` installed in a temporary venv; `tb --help`, `tb tasks --help` and `tb datasets --help` work. Official Terminal-Bench dataset/task execution is not yet wired into `benchmarks/terminal_bench_adapter.py` (existing adapter remains local terminal slice only).
