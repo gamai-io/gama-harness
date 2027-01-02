@@ -5155,6 +5155,12 @@ def _run_agent_core(harness, text, sid=None, max_steps=30, model=None):
                 emit_event({"type": "gama_reset"})
         except Exception:
             pass
+        try:  # DEFERRED_STUB_TAIL_V1 (batch193): advertise hidden MCP/plugin names in a tail system message
+            if _deferred_on or _prog_sel is not None:
+                from gama_core.agent.deferred_tool_stubs import apply_deferred_stubs as _apply_dstubs
+                messages = _apply_dstubs(_h_ctx, messages, all_tools(), _tools_use)
+        except Exception:
+            pass
         messages = _prompt_snapshot_apply(messages, tools=(_tools_use or None), sid=sid, model=_model)
         resp = llm_chat_stream(messages, tools=(_tools_use or None), tool_choice=_tc_use, model=_model,
                                timeout=int(os.environ.get("GAMA_AGENT_LLM_TIMEOUT", "90")),

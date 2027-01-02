@@ -63,6 +63,11 @@ def slash_command(harness, sid, text):
             _sess_persist()
         except Exception:
             pass
+        try:  # SESSION_TOMBSTONES_V1 (batch193)
+            from gama_core.sessions.sess_tombstones import save_tombstones as _save_tombstones
+            _save_tombstones(h)
+        except Exception:
+            pass
         return _r("Kontekst sesije je obrisan (%d poruka)." % _n, cleared=True)
     if name == "model":
         if args:

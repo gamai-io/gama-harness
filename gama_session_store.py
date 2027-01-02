@@ -19,6 +19,7 @@ except Exception:  # pragma: no cover - non-POSIX fallback
     fcntl = None
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -892,6 +893,137 @@ def delete_session(sid, base=None):
         return True
     except Exception:
         return False
+
+
+def _session_ttl_s():
+    raw = os.environ.get("GAMA_SESSION_TTL_S")
+    if raw is None or str(raw).strip() == "":
+        raw = os.environ.get("GAMA_SESSION_TTL")
+    if raw is None or str(raw).strip() == "":
+        days = os.environ.get("GAMA_SESSION_TTL_DAYS")
+        if days is None or str(days).strip() == "":
+            return 0.0
+        try:
+            return max(0.0, float(days) * 86400.0)
+        except Exception:
+            return 0.0
+    try:
+        v = float(raw)
+        return v if v > 0 and math.isfinite(v) else 0.0
+    except Exception:
+        return 0.0
+
+
+def prune_sessions(max_sessions=None, ttl_s=None, active_sids=None, base=None):
+    """Prune SQLite session rows by TTL/cap.
+
+    Active sessions are never dropped; ts<=0/missing are treated as newest
+    (never TTL-expired, dropped last by cap). Deletes matching FTS rows in the
+    same transaction and bumps fts_gen."""
+    if not sqlite_enabled():
+        return {"ok": False, "mode": "dir" if dir_enabled() else "file",
+                "deleted": 0, "sids": [], "kept": 0, "errors": ["not sqlite mode"]}
+    if max_sessions is None:
+        try:
+            cap = int(os.environ.get("GAMA_MAX_SESSIONS") or 2000)
+        except Exception:
+            cap = 2000
+    else:
+        try:
+            cap = int(max_sessions)
+        except Exception:
+            cap = 2000
+    cap = max(0, cap)
+    if ttl_s is None:
+        ttl = _session_ttl_s()
+    else:
+        try:
+            ttl = max(0.0, float(ttl_s or 0.0))
+        except Exception:
+            ttl = 0.0
+    if cap <= 0 and ttl <= 0:
+        return {"ok": True, "mode": "sqlite", "deleted": 0, "sids": [], "kept": 0, "errors": []}
+    try:
+        path = sqlite_path(base)
+    except Exception:
+        return {"ok": False, "mode": "sqlite", "deleted": 0, "sids": [], "kept": 0,
+                "errors": ["bad sqlite path"]}
+    if not os.path.lexists(path) or os.path.islink(path):
+        return {"ok": True, "mode": "sqlite", "deleted": 0, "sids": [], "kept": 0, "errors": []}
+    conn = None
+    try:
+        conn = _sqlite_conn(base)
+        conn.execute("BEGIN IMMEDIATE")
+        rows = conn.execute(
+            "SELECT rowid, sid, ts, v, messages FROM sessions "
+            "ORDER BY (CASE WHEN COALESCE(ts, 0) <= 0 THEN 1 ELSE 0 END), "
+            "COALESCE(ts, 0) ASC, rowid ASC"
+        ).fetchall()
+        valid = []
+        for rowid, sid, ts, v, raw in rows:
+            if v != STORE_VERSION or not isinstance(sid, str) or not sid:
+                continue
+            if _parse_row_msgs(raw, sid) is None:
+                continue
+            try:
+                ts_f = float(ts or 0.0)
+            except Exception:
+                ts_f = 0.0
+            valid.append((sid, ts_f, rowid))
+        active = {str(x) for x in (active_sids or ())}
+        now = time.time()
+        victims = []
+        victim_sids = set()
+        for sid, ts_f, _rowid in valid:
+            if sid in active:
+                continue
+            if ts_f > 0 and ttl > 0 and (now - ts_f) > ttl:
+                victims.append(sid)
+                victim_sids.add(sid)
+        if cap > 0:
+            need = len(valid) - len(victim_sids) - cap
+            if need > 0:
+                cands = [(sid, ts_f, rowid) for sid, ts_f, rowid in valid
+                         if sid not in active and sid not in victim_sids]
+                cands.sort(key=lambda x: (1 if x[1] <= 0 else 0, x[1] if x[1] > 0 else 0.0, x[2]))
+                for sid, _ts, _rowid in cands:
+                    if need <= 0:
+                        break
+                    if sid in victim_sids:
+                        continue
+                    victims.append(sid)
+                    victim_sids.add(sid)
+                    need -= 1
+        deleted = 0
+        fts_failed = False
+        for sid in victims:
+            cur = conn.execute("DELETE FROM sessions WHERE sid = ?", (sid,))
+            if cur.rowcount and cur.rowcount > 0:
+                deleted += 1
+            if not _fts_delete_conn(conn, sid):
+                fts_failed = True
+        if victims:
+            if fts_failed:
+                _fts_mark_dirty_conn(conn)
+            _fts_bump_gen_conn(conn)
+        conn.execute("COMMIT")
+        _chmod_sqlite(path)
+        return {"ok": True, "mode": "sqlite", "deleted": deleted, "sids": victims,
+                "kept": max(0, len(valid) - deleted), "errors": []}
+    except Exception as e:
+        if conn is not None:
+            try:
+                conn.execute("ROLLBACK")
+            except Exception:
+                pass
+        return {"ok": False, "mode": "sqlite", "deleted": 0, "sids": [], "kept": 0,
+                "errors": ["%s: %s" % (type(e).__name__, str(e)[:180])]}
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def _save_many_sqlite(items, deleted, base):

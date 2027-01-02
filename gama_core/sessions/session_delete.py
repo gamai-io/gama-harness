@@ -59,9 +59,20 @@ def session_delete(harness, sid):  # SESSION_DELETE_V1: real server-side delete 
                     except Exception:
                         _store_on = False
                 if _store_on:
-                    _ssd.delete_session(_sid)
-                    _ssd.cleanup_session_artifacts(_sid, data_root=DATA_DIR)
-                    _SESS_DIR_LAST_SIG.pop(_sid, None)
+                    try:
+                        _ssd.delete_session(_sid)
+                        _SESS_DIR_LAST_SIG.pop(_sid, None)
+                    except Exception:
+                        pass
+                # MONOLITH_ARTIFACT_CLEANUP_V1 (batch193): artifacts are cleaned even without store mode
+                try:
+                    _cl = getattr(_ssd, "cleanup_session_artifacts", None) if _ssd is not None else None
+                    if callable(_cl):
+                        _cl(_sid, data_root=DATA_DIR)
+                    elif _ssd is None:
+                        pass
+                except Exception:
+                    pass
             except Exception:
                 pass
         except Exception:
@@ -144,6 +155,11 @@ def session_delete(harness, sid):  # SESSION_DELETE_V1: real server-side delete 
                 pass
         try:
             _sess_meta_save()
+        except Exception:
+            pass
+        try:  # SESSION_TOMBSTONES_V1 (batch193)
+            from gama_core.sessions.sess_tombstones import save_tombstones as _save_tombstones
+            _save_tombstones(h)
         except Exception:
             pass
         try:

@@ -16,6 +16,11 @@ def sess_load(harness):
     log = h.log
     os = h.os
     time = h.time
+    try:  # SESSION_TOMBSTONES_V1 (batch193)
+        from gama_core.sessions.sess_tombstones import load_tombstones as _load_tombstones
+        _load_tombstones(h)
+    except Exception:
+        pass
     try:
         _ss = _sess_store_mod()
         _store_on = False

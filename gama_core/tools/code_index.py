@@ -10,14 +10,36 @@ def _code_index(harness, args):
     try:
         import gama_codeindex as _ci
         _dpath = a.get("path") or _default_tool_cwd()
+        try:  # CODEINDEX_FRESH_TOOL_V1 (batch193): env-gated watcher/autorefresh hooks
+            _on = lambda n: str(os.environ.get(n) or "").strip().lower() in ("1", "true", "yes", "on")
+            if _on("GAMA_CODEINDEX_WATCH"):
+                _sw = getattr(_ci, "start_watcher", None)
+                if callable(_sw):
+                    _sw(_dpath, db_path=a.get("db"))
+            if act in ("search", "context") and _on("GAMA_CODEINDEX_AUTOFRESH"):
+                _ef = getattr(_ci, "ensure_fresh", None)
+                if callable(_ef):
+                    _ef(_dpath,
+                        interval_s=float(os.environ.get("GAMA_CODEINDEX_REFRESH_S", "60") or 60),
+                        db_path=a.get("db"),
+                        max_files=int(a.get("max_files") or 0) or None)
+        except Exception:
+            pass
         if act == "index":
+            _kw = {}
+            if a.get("db"):
+                _kw["db_path"] = a.get("db")
             return _ci.index_repo(_dpath,
-                                  max_files=int(a.get("max_files") or os.environ.get("GAMA_CODEINDEX_MAX_FILES", "0") or 0))
+                                  max_files=int(a.get("max_files") or os.environ.get("GAMA_CODEINDEX_MAX_FILES", "0") or 0),
+                                  **_kw)
         if act == "search":
+            _kw = {}
+            if a.get("db"):
+                _kw["db_path"] = a.get("db")
             return _ci.search(_dpath,
                               str(a.get("query") or ""), k=int(a.get("k") or 10),
                               include=a.get("include"), exclude=a.get("exclude"),
-                              symbol=a.get("symbol"))
+                              symbol=a.get("symbol"), **_kw)
         if act == "context":
             _q = str(a.get("query") or "").strip()
             if not _q:
@@ -30,7 +52,10 @@ def _code_index(harness, args):
                     return _ac
             except Exception:
                 pass
-            _hits = _ci.search(_dpath, _q, k=int(a.get("k") or 5))
+            _kw = {}
+            if a.get("db"):
+                _kw["db_path"] = a.get("db")
+            _hits = _ci.search(_dpath, _q, k=int(a.get("k") or 5), **_kw)
             _txt = "\n".join("%s:%s: %s" % (h.get("file"), h.get("line"), h.get("snippet", ""))
                              for h in (_hits or [])[:5])
             return {"ok": True, "text": _txt, "results": list(_hits or []), "modes": ["lexical"],

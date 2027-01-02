@@ -126,7 +126,9 @@ def test_store_dir_disabled(tmp_path):
     ns = _ns(tmp_path)
     ns.store.enabled = False
     gsd.session_delete(ns, "s1")
-    assert not any(c[0] in ("delete_session", "cleanup") for c in ns.calls)
+    assert not any(c[0] == "delete_session" for c in ns.calls)
+    # MONOLITH_ARTIFACT_CLEANUP_V1 (batch193): artifacts cleaned even without store mode
+    assert ("cleanup", "s1", str(tmp_path)) in ns.calls
     assert "s1" in ns._SESS_DIR_LAST_SIG
 
 
@@ -209,6 +211,7 @@ def test_live_seams(tmp_path, monkeypatch):
     monkeypatch.setattr(g, "_sess_meta_save", lambda: seen.setdefault("ms", 1))
     monkeypatch.setattr(g, "log", lambda m: seen.setdefault("log", m))
     monkeypatch.setattr(g, "_PUBMEM", None)
+    monkeypatch.setattr(g, "SESS_DELETED_FILE", str(tmp_path / "_sessions_deleted.json"))
     monkeypatch.setitem(g.SESSIONS, "__t_sd__", [1, 2])
     try:
         r = gsd.session_delete(g, "__t_sd__")

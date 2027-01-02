@@ -16,6 +16,7 @@ def _setup_dir(tmp_path, monkeypatch, legacy=None):
     monkeypatch.setattr(g, "DATA_DIR", str(tmp_path))
     monkeypatch.setattr(g, "SESSION_FILE", str(tmp_path / "_sessions.json"))
     monkeypatch.setattr(g, "SESS_META_FILE", str(tmp_path / "_sessions_meta.json"))
+    monkeypatch.setattr(g, "SESS_DELETED_FILE", str(tmp_path / "_sessions_deleted.json"))
     monkeypatch.setattr(g, "_SESS_LAST_SIG", None)
     g._SESS_DIR_LAST_SIG.clear()
     g.SESSIONS.clear(); g.SESS_META.clear()

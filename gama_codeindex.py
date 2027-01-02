@@ -34,6 +34,7 @@ DEEPINFRA_API_KEY, model GAMA_CODEINDEX_EMBED_MODEL, batch <= 32.
 Full incr. reindex by mtime (new/modified files).
 Does NOT touch gama_harness.py.
 """
+import atexit
 import contextlib
 import fnmatch
 import json
@@ -41,7 +42,9 @@ import math
 import os
 import re
 import sqlite3
+import stat as _stat
 import struct
+import threading
 import time
 import urllib.request
 from urllib.parse import urlsplit
@@ -60,6 +63,13 @@ MAX_CHUNK = 800
 CHUNKER_VERSION = 2
 MAX_FILES = int(os.environ.get("GAMA_CODEINDEX_MAX_FILES", "0") or 0)
 SKIP_DIRS = {"__pycache__", "node_modules", ".git", ".venv", "venv", "dist", "build"}
+BUSY_TIMEOUT_S = float(os.environ.get("GAMA_CODEINDEX_BUSY_TIMEOUT", "10") or 10)
+_DB_OPEN_LOCK = threading.RLock()
+_WRITE_LOCK = threading.RLock()
+_FRESH_LOCK = threading.Lock()
+_WATCH_LOCK = threading.Lock()
+_WATCHERS = {}
+_ATEXIT_REGISTERED = False
 
 _BOUNDARY = re.compile(
     r"^\s*(?:def\s+\w+|class\s+\w+|async\s+def\s+\w+|function\s+\w+|"
@@ -107,6 +117,11 @@ def _quarantine_db(db):
         os.replace(db, target)
     except OSError:
         return None
+    for suf in ("-journal", "-wal", "-shm"):
+        src = db + suf
+        if os.path.exists(src):
+            with contextlib.suppress(OSError):
+                os.replace(src, target + suf)
     return target
 
 
@@ -120,6 +135,44 @@ def _init_schema(conn):
     conn.execute("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)")
 
 
+_INTEGRITY_LOCK = threading.Lock()
+_INTEGRITY_OK = {}
+
+
+def _db_file_sig(db):
+    try:
+        st = os.stat(db)
+        return (int(st.st_mtime_ns), int(st.st_size))
+    except OSError:
+        return None
+
+
+def _integrity_cached(db):
+    sig = _db_file_sig(db)
+    if sig is None:
+        return False
+    with _INTEGRITY_LOCK:
+        return _INTEGRITY_OK.get(os.path.abspath(db)) == sig
+
+
+def _integrity_mark(db):
+    sig = _db_file_sig(db)
+    if sig is not None:
+        with _INTEGRITY_LOCK:
+            _INTEGRITY_OK[os.path.abspath(db)] = sig
+
+
+def _integrity_ok(conn):
+    try:
+        rows = conn.execute("PRAGMA quick_check(1)").fetchall()
+        return bool(rows) and str(rows[0][0]).lower() == "ok"
+    except sqlite3.OperationalError as e:
+        msg = str(e).lower()
+        if "locked" in msg or "busy" in msg:
+            raise
+        return False
+
+
 def _connect_ex(db_path=None):
     """Return (conn, quarantined_path|None).
 
@@ -127,22 +180,40 @@ def _connect_ex(db_path=None):
     moved to `<db>.corrupt_<ts>` and a new base is created. Thus index_repo/
     search/stats never fail due to a corrupted file."""
     db = db_path or DB_PATH
-    d = os.path.dirname(db)
-    if d:
-        os.makedirs(d, exist_ok=True)
-    quarantined = None
-    if os.path.exists(db) and not _looks_like_sqlite(db):
-        quarantined = _quarantine_db(db)
-    conn = sqlite3.connect(db)
-    try:
-        _init_schema(conn)
-    except sqlite3.DatabaseError:
-        with contextlib.suppress(Exception):
-            conn.close()
-        quarantined = _quarantine_db(db) or quarantined
-        conn = sqlite3.connect(db)
-        _init_schema(conn)
-    return conn, quarantined
+    timeout = max(0.1, float(BUSY_TIMEOUT_S))
+    with _DB_OPEN_LOCK:
+        d = os.path.dirname(db)
+        if d:
+            os.makedirs(d, exist_ok=True)
+        quarantined = None
+        if os.path.exists(db) and not _looks_like_sqlite(db):
+            quarantined = _quarantine_db(db)
+        conn = sqlite3.connect(db, timeout=timeout)
+        try:
+            with contextlib.suppress(Exception):
+                conn.execute("PRAGMA busy_timeout=%d" % int(timeout * 1000))
+            try:
+                _init_schema(conn)
+                if not _integrity_cached(db):
+                    if not _integrity_ok(conn):
+                        raise sqlite3.DatabaseError("integrity check failed")
+                    _integrity_mark(db)
+            except sqlite3.DatabaseError as e:
+                _msg = str(e).lower()
+                if "locked" in _msg or "busy" in _msg:
+                    raise
+                with contextlib.suppress(Exception):
+                    conn.close()
+                quarantined = _quarantine_db(db) or quarantined
+                conn = sqlite3.connect(db, timeout=timeout)
+                with contextlib.suppress(Exception):
+                    conn.execute("PRAGMA busy_timeout=%d" % int(timeout * 1000))
+                _init_schema(conn)
+            return conn, quarantined
+        except Exception:
+            with contextlib.suppress(Exception):
+                conn.close()
+            raise
 
 
 def _connect(db_path=None):
@@ -470,6 +541,52 @@ def _iter_files(root, max_files=None):
         return out
 
 
+def _safe_file(path):
+    try:
+        return bool(path) and not os.path.islink(path) and os.path.isfile(path)
+    except OSError:
+        return False
+
+
+def _index_one(conn, f, mt, mode, url):
+    """Read/chunk one file (O_NOFOLLOW) and replace its chunks; returns count or None."""
+    try:
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            fd = os.open(f, flags)
+        except OSError:
+            return None
+        try:
+            if not _stat.S_ISREG(os.fstat(fd).st_mode):
+                return None
+            with os.fdopen(fd, "r", encoding="utf-8", errors="replace") as fh:
+                fd = -1
+                text = fh.read()
+        finally:
+            if fd >= 0:
+                with contextlib.suppress(OSError):
+                    os.close(fd)
+    except OSError:
+        return None
+    chunks = _chunk_file_auto(text, f)
+    vecs = None
+    if mode == "embed" and chunks:
+        try:
+            vecs = _embed([b for _ln, b, _sym in chunks], url=url)
+        except Exception:
+            vecs = None
+    conn.execute("DELETE FROM chunks WHERE file=?", (f,))
+    for i, (ln, body, sym) in enumerate(chunks):
+        vecj = _pack_vec(vecs[i]) if vecs and i < len(vecs) else None
+        conn.execute(
+            "INSERT INTO chunks(file, line, symbol, text, mtime, vec)"
+            " VALUES(?, ?, ?, ?, ?, ?)",
+            (f, ln, sym, body, mt, vecj),
+        )
+    conn.commit()
+    return len(chunks)
+
+
 # ------------------------------------------------------------ index_repo ----
 def index_repo(path, max_files=None, db_path=None, embed_url=None):
     """Scans `path` and fills/incrementally refreshes the SQLite index.
@@ -484,92 +601,366 @@ def index_repo(path, max_files=None, db_path=None, embed_url=None):
     root = os.path.abspath(path)
     url = embed_url or EMBED_URL
     limit = _resolve_max_files(max_files)
+    with _WRITE_LOCK:
+        try:
+            conn, quarantined = _connect_ex(db_path)
+            try:
+                forced = _forced_mode()
+                if forced == "lexical":
+                    vec_probe, mode = None, "lexical"
+                else:
+                    vec_probe = _probe_embed(url)
+                    if vec_probe is not None:
+                        mode = "embed"
+                        _meta_set(conn, "embed_dim", len(vec_probe))
+                    else:
+                        mode = _meta_get(conn, "mode", "lexical")
+
+                files = [f for f in _iter_files(root, limit) if _safe_file(f)]
+                capped = bool(limit > 0 and len(files) >= limit)
+                existing = dict(conn.execute("SELECT file, MAX(mtime) FROM chunks GROUP BY file"))
+                force_all = str(_meta_get(conn, "chunker_version", "") or "") != str(CHUNKER_VERSION)
+                seen = set()
+                n_new = n_skip = 0
+
+                for f in files:
+                    seen.add(f)
+                    try:
+                        mt = os.path.getmtime(f)
+                    except OSError:
+                        continue
+                    if (not force_all) and f in existing and abs(existing[f] - mt) < 1e-3:
+                        n_skip += 1
+                        continue
+                    if _index_one(conn, f, mt, mode, url) is None:
+                        continue
+                    n_new += 1
+
+                n_removed = 0
+                for f in list(existing):
+                    if f.startswith(root + os.sep) and f not in seen:
+                        conn.execute("DELETE FROM chunks WHERE file=?", (f,))
+                        n_removed += 1
+
+                _meta_set(conn, "mode", mode)
+                _meta_set(conn, "chunker_version", CHUNKER_VERSION)
+                _meta_set(conn, "indexed_at", time.time())
+                _meta_set(conn, "root", root)
+                conn.commit()
+                total = conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+            finally:
+                with contextlib.suppress(Exception):
+                    conn.close()
+            out = {
+                "ok": True,
+                "files": len(files),
+                "new": n_new,
+                "skipped": n_skip,
+                "removed": n_removed,
+                "chunks": total,
+                "mode": mode,
+                "db": db_path or DB_PATH,
+                "max_files": limit,
+                "capped": capped,
+            }
+            if quarantined:
+                out["recovered"] = True
+                out["quarantined"] = quarantined
+            return out
+        except sqlite3.DatabaseError as e:
+            return {"ok": False, "err": "db corrupt: %s: %s" % (type(e).__name__, e)}
+        except Exception as e:
+            return {"ok": False, "err": "%s: %s" % (type(e).__name__, e)}
+
+
+def update_file(path, db_path=None, embed_url=None, root=None):
+    """Incrementally update/delete the index entry for one file (fail-open)."""
+    if not isinstance(path, str) or not path.strip():
+        return {"ok": False, "err": "path is required"}
+    absf = os.path.abspath(path)
+    db = db_path or DB_PATH
+    if os.path.islink(absf):
+        return {"ok": False, "err": "symlink skipped", "file": absf}
+    root_abs = None
+    if root is not None and str(root).strip():
+        root_abs = os.path.abspath(str(root))
+        try:
+            rp = os.path.realpath(absf)
+            rr = os.path.realpath(root_abs)
+            if not rp.startswith(rr + os.sep):
+                return {"ok": False, "err": "outside root", "file": absf}
+        except Exception:
+            return {"ok": False, "err": "outside root", "file": absf}
+    if os.path.isdir(absf):
+        return {"ok": False, "err": "not a regular file", "file": absf}
+    if not os.path.isfile(absf):
+        if not os.path.exists(db):
+            return {"ok": True, "file": absf, "removed": True, "removed_chunks": 0,
+                    "chunks": 0, "db": db, "root": root_abs}
+        with _WRITE_LOCK:
+            conn = None
+            try:
+                conn, quarantined = _connect_ex(db)
+                cur = conn.execute("DELETE FROM chunks WHERE file=?", (absf,))
+                removed_chunks = cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
+                conn.commit()
+                out = {"ok": True, "file": absf, "removed": True,
+                       "removed_chunks": removed_chunks, "chunks": 0, "db": db}
+                if quarantined:
+                    out["recovered"] = True
+                    out["quarantined"] = quarantined
+                if root_abs:
+                    out["root"] = root_abs
+                return out
+            except Exception as e:
+                return {"ok": False, "err": "%s: %s" % (type(e).__name__, e), "file": absf}
+            finally:
+                if conn is not None:
+                    with contextlib.suppress(Exception):
+                        conn.close()
+    if os.path.splitext(absf)[1].lower() not in EXTS:
+        return {"ok": True, "file": absf, "skipped": True, "reason": "unsupported_ext",
+                "chunks": 0, "db": db, "root": root_abs}
+    url = embed_url or EMBED_URL
+    with _WRITE_LOCK:
+        conn = None
+        try:
+            conn, quarantined = _connect_ex(db)
+            mode = _forced_mode() or _meta_get(conn, "mode", "lexical")
+            try:
+                mt = os.path.getmtime(absf)
+            except OSError:
+                return {"ok": False, "err": "stat failed", "file": absf}
+            if _index_one(conn, absf, mt, mode, url) is None:
+                return {"ok": False, "err": "read failed", "file": absf}
+            n = conn.execute("SELECT COUNT(*) FROM chunks WHERE file=?", (absf,)).fetchone()[0]
+            out = {"ok": True, "file": absf, "new": 1, "chunks": n, "mode": mode, "db": db}
+            if root_abs:
+                out["root"] = root_abs
+            if quarantined:
+                out["recovered"] = True
+                out["quarantined"] = quarantined
+            return out
+        except Exception as e:
+            return {"ok": False, "err": "%s: %s" % (type(e).__name__, e), "file": absf}
+        finally:
+            if conn is not None:
+                with contextlib.suppress(Exception):
+                    conn.close()
+
+
+def _fresh_state(db, root_abs, interval):
+    """Return {fresh, reason, age_s, indexed_at} for quick freshness check."""
+    if not os.path.exists(db) or not _looks_like_sqlite(db):
+        return {"fresh": False, "reason": "db_missing", "age_s": None, "indexed_at": 0.0}
     try:
-        conn, quarantined = _connect_ex(db_path)
-        forced = _forced_mode()
+        conn = sqlite3.connect(db, timeout=min(max(0.1, float(BUSY_TIMEOUT_S)), 2.0))
+        try:
+            rows = dict(conn.execute(
+                "SELECT key, value FROM meta WHERE key IN ('root', 'indexed_at')").fetchall())
+        finally:
+            with contextlib.suppress(Exception):
+                conn.close()
+    except Exception:
+        return {"fresh": False, "reason": "stale", "age_s": None, "indexed_at": 0.0}
+    meta_root = str(rows.get("root") or "")
+    indexed_at = _meta_float(rows.get("indexed_at"), 0.0)
+    if meta_root and meta_root != root_abs:
+        return {"fresh": False, "reason": "root_changed", "age_s": None, "indexed_at": indexed_at}
+    if indexed_at <= 0:
+        return {"fresh": False, "reason": "never", "age_s": None, "indexed_at": 0.0}
+    age = max(0.0, time.time() - indexed_at)
+    if interval > 0 and age < interval:
+        return {"fresh": True, "reason": "fresh", "age_s": round(age, 2), "indexed_at": indexed_at}
+    return {"fresh": False, "reason": "stale", "age_s": round(age, 2), "indexed_at": indexed_at}
 
-        if forced == "lexical":
-            vec_probe, mode = None, "lexical"
-        else:
-            vec_probe = _probe_embed(url)
-            if vec_probe is not None:
-                mode = "embed"
-                _meta_set(conn, "embed_dim", len(vec_probe))
-            else:
-                mode = _meta_get(conn, "mode", "lexical")
 
-        files = _iter_files(root, limit)
-        capped = bool(limit > 0 and len(files) >= limit)
-        existing = dict(conn.execute("SELECT file, MAX(mtime) FROM chunks GROUP BY file"))
-        force_all = str(_meta_get(conn, "chunker_version", "") or "") != str(CHUNKER_VERSION)
-        seen = set()
-        n_new = n_skip = 0
-
-        for f in files:
-            seen.add(f)
-            try:
-                mt = os.path.getmtime(f)
-            except OSError:
-                continue
-            if (not force_all) and f in existing and abs(existing[f] - mt) < 1e-3:
-                n_skip += 1
-                continue
-            try:
-                with open(f, encoding="utf-8", errors="replace") as fh:
-                    text = fh.read()
-            except OSError:
-                continue
-            chunks = _chunk_file_auto(text, f)
-            vecs = None
-            if mode == "embed" and chunks:
-                try:
-                    vecs = _embed([b for _ln, b, _sym in chunks], url=url)
-                except Exception:
-                    vecs = None
-            conn.execute("DELETE FROM chunks WHERE file=?", (f,))
-            for i, (ln, body, sym) in enumerate(chunks):
-                vecj = _pack_vec(vecs[i]) if vecs and i < len(vecs) else None
-                conn.execute(
-                    "INSERT INTO chunks(file, line, symbol, text, mtime, vec)"
-                    " VALUES(?, ?, ?, ?, ?, ?)",
-                    (f, ln, sym, body, mt, vecj),
-                )
-            n_new += 1
-
-        n_removed = 0
-        for f in list(existing):
-            if f.startswith(root + os.sep) and f not in seen:
-                conn.execute("DELETE FROM chunks WHERE file=?", (f,))
-                n_removed += 1
-
-        _meta_set(conn, "mode", mode)
-        _meta_set(conn, "chunker_version", CHUNKER_VERSION)
-        _meta_set(conn, "indexed_at", time.time())
-        _meta_set(conn, "root", root)
-        conn.commit()
-
-        total = conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
-        conn.close()
-        out = {
-            "ok": True,
-            "files": len(files),
-            "new": n_new,
-            "skipped": n_skip,
-            "removed": n_removed,
-            "chunks": total,
-            "mode": mode,
-            "db": db_path or DB_PATH,
-            "max_files": limit,
-            "capped": capped,
-        }
-        if quarantined:
-            out["recovered"] = True
-            out["quarantined"] = quarantined
+def ensure_fresh(root, interval_s=60, db_path=None, embed_url=None, max_files=None):
+    """Refresh the index only when missing/stale; fast path uses meta only."""
+    if not isinstance(root, str) or not root.strip():
+        return {"ok": False, "err": "path is required", "refreshed": False}
+    root_abs = os.path.abspath(root)
+    if not os.path.isdir(root_abs):
+        return {"ok": False, "err": "path is not a directory", "refreshed": False,
+                "root": root_abs}
+    db = db_path or DB_PATH
+    try:
+        interval = max(0.0, float(interval_s))
+    except Exception:
+        interval = 60.0
+    st = _fresh_state(db, root_abs, interval)
+    if st.get("fresh"):
+        return {"ok": True, "refreshed": False, "fresh": True, "reason": "fresh",
+                "root": root_abs, "db": db, "age_s": st.get("age_s"),
+                "indexed_at": st.get("indexed_at")}
+    with _FRESH_LOCK:
+        st2 = _fresh_state(db, root_abs, interval)
+        if st2.get("fresh"):
+            return {"ok": True, "refreshed": False, "fresh": True, "reason": "fresh",
+                    "root": root_abs, "db": db, "age_s": st2.get("age_s"),
+                    "indexed_at": st2.get("indexed_at")}
+        db_existed = os.path.exists(db)
+        res = index_repo(root_abs, max_files=max_files, db_path=db, embed_url=embed_url)
+        if not res.get("ok"):
+            out = dict(res)
+            out.update({"refreshed": False, "fresh": False, "reason": "error",
+                        "root": root_abs})
+            return out
+        reason = "corrupt" if res.get("quarantined") else (
+            "db_missing" if not db_existed else str(st2.get("reason") or "stale"))
+        out = dict(res)
+        out.update({"refreshed": True, "fresh": True, "reason": reason, "age_s": 0.0,
+                    "root": root_abs, "indexed_at": time.time()})
         return out
-    except sqlite3.DatabaseError as e:
-        return {"ok": False, "err": "db corrupt: %s: %s" % (type(e).__name__, e)}
-    except Exception as e:
-        return {"ok": False, "err": "%s: %s" % (type(e).__name__, e)}
+
+
+def _env_on(name):
+    return str(os.environ.get(name) or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _watch_interval(value=None):
+    raw = value if value is not None else os.environ.get("GAMA_CODEINDEX_WATCH_S", "30")
+    try:
+        v = float(raw)
+    except Exception:
+        v = 30.0
+    return max(0.05, v)
+
+
+def _watch_loop(root, db, interval, max_files, stop, key):
+    while not stop.is_set():
+        err = None
+        try:
+            ensure_fresh(root, interval, db_path=db, max_files=max_files)
+        except Exception as e:
+            err = "%s: %s" % (type(e).__name__, str(e)[:160])
+        with _WATCH_LOCK:
+            ent = _WATCHERS.get(key)
+            if ent is not None:
+                ent["runs"] = int(ent.get("runs") or 0) + 1
+                ent["last_run"] = time.time()
+                if err:
+                    ent["last_error"] = err
+                else:
+                    ent["last_error"] = ""
+        if stop.wait(interval):
+            break
+    with _WATCH_LOCK:
+        ent = _WATCHERS.get(key)
+        if ent is not None and ent.get("thread") is threading.current_thread():
+            _WATCHERS.pop(key, None)
+
+
+def start_watcher(root, interval_s=None, db_path=None, max_files=None, force=False):
+    """Start a daemon polling watcher (idempotent per root+db)."""
+    global _ATEXIT_REGISTERED
+    if not force and not _env_on("GAMA_CODEINDEX_WATCH"):
+        return {"ok": True, "enabled": False, "running": False, "started": False}
+    if not isinstance(root, str) or not root.strip():
+        return {"ok": False, "enabled": True, "running": False, "started": False,
+                "err": "path is required"}
+    root_abs = os.path.abspath(root)
+    try:
+        root_real = os.path.realpath(root_abs)
+    except Exception:
+        root_real = root_abs
+    if root_abs == os.path.abspath(os.sep) or root_real == os.path.abspath(os.sep):
+        return {"ok": False, "enabled": True, "running": False, "started": False,
+                "err": "refusing filesystem root", "root": root_abs}
+    if not os.path.isdir(root_abs):
+        return {"ok": False, "enabled": True, "running": False, "started": False,
+                "err": "path is not a directory", "root": root_abs}
+    try:
+        _max_w = max(1, min(32, int(os.environ.get("GAMA_CODEINDEX_WATCH_MAX", "8") or 8)))
+    except Exception:
+        _max_w = 8
+    interval = _watch_interval(interval_s)
+    db = os.path.abspath(db_path or DB_PATH)
+    key = (root_abs, db)
+    with _WATCH_LOCK:
+        ent = _WATCHERS.get(key)
+        if ent is not None:
+            th = ent.get("thread")
+            if th is not None and th.is_alive():
+                return {"ok": True, "enabled": True, "running": True, "started": False,
+                        "root": root_abs, "db": db, "interval_s": ent.get("interval"),
+                        "thread": th.name, "thread_id": th.ident}
+            _WATCHERS.pop(key, None)
+        if key not in _WATCHERS and len(_WATCHERS) >= _max_w:
+            return {"ok": False, "enabled": True, "running": False, "started": False,
+                    "err": "watcher limit reached", "max": _max_w}
+        stop = threading.Event()
+        entry = {"root": root_abs, "db": db, "interval": interval, "stop": stop,
+                 "runs": 0, "last_run": None, "last_error": "",
+                 "started_at": time.time()}
+        th = threading.Thread(
+            target=_watch_loop,
+            args=(root_abs, db, interval, max_files, stop, key),
+            daemon=True,
+            name="gama-codeindex-watch",
+        )
+        entry["thread"] = th
+        _WATCHERS[key] = entry
+        try:
+            th.start()
+        except Exception as e:
+            _WATCHERS.pop(key, None)
+            return {"ok": False, "enabled": True, "running": False, "started": False,
+                    "err": "%s: %s" % (type(e).__name__, e)}
+        if not _ATEXIT_REGISTERED:
+            with contextlib.suppress(Exception):
+                atexit.register(stop_watcher)
+            _ATEXIT_REGISTERED = True
+        return {"ok": True, "enabled": True, "running": True, "started": True,
+                "root": root_abs, "db": db, "interval_s": interval,
+                "thread": th.name, "thread_id": th.ident}
+
+
+def stop_watcher(root=None, timeout=5.0):
+    """Stop matching watcher thread(s) and wait briefly; idempotent."""
+    root_abs = os.path.abspath(root) if root is not None and str(root).strip() else None
+    try:
+        tmo = max(0.05, float(timeout))
+    except Exception:
+        tmo = 5.0
+    with _WATCH_LOCK:
+        keys = [k for k in _WATCHERS if root_abs is None or k[0] == root_abs]
+        items = [(_WATCHERS[k].get("stop"), _WATCHERS[k].get("thread"), k) for k in keys]
+    for ev, _th, _k in items:
+        if ev is not None:
+            ev.set()
+    stopped = alive = 0
+    for ev, th, k in items:
+        if th is not None and th is not threading.current_thread():
+            th.join(tmo)
+            if th.is_alive():
+                alive += 1
+            else:
+                stopped += 1
+                with _WATCH_LOCK:
+                    ent = _WATCHERS.get(k)
+                    if ent is not None and ent.get("thread") is th:
+                        _WATCHERS.pop(k, None)
+        else:
+            stopped += 1
+    return {"ok": True, "stopped": stopped, "alive": alive}
+
+
+def watcher_status(root=None):
+    root_abs = os.path.abspath(root) if root is not None and str(root).strip() else None
+    with _WATCH_LOCK:
+        rows = []
+        for (r, db), ent in _WATCHERS.items():
+            if root_abs is not None and r != root_abs:
+                continue
+            th = ent.get("thread")
+            rows.append({"root": r, "db": db, "interval_s": ent.get("interval"),
+                         "runs": ent.get("runs"), "last_run": ent.get("last_run"),
+                         "last_error": ent.get("last_error") or "",
+                         "alive": bool(th is not None and th.is_alive()),
+                         "thread": getattr(th, "name", "")})
+    return {"ok": True, "enabled": _env_on("GAMA_CODEINDEX_WATCH"),
+            "running": bool(rows), "count": len(rows), "threads": rows}
 
 
 # ---------------------------------------------------------------- search ----

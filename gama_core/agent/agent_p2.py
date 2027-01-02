@@ -140,6 +140,23 @@ def run_agent_p2(harness, text, sid, max_steps=12, model=None, mode="write"):
                 _n = None
             if _n and _n not in _p2_by_name:
                 _p2_by_name[_n] = _t
+        if _p2_def_on:  # P2_DEFERRED_MCP_V1 (batch193): keep deferred MCP/plugin schemas loadable by name
+            try:
+                _p2_mcp_ok = (mode == "write") and not _harbor_bridge_active(sid)
+                if _p2_mcp_ok:
+                    try:
+                        _tm_ex = str(_tool_mode_current(model) or "")
+                    except Exception:
+                        _tm_ex = ""
+                    if _tm_ex == "lean" or (_tm_ex and _tm_ex in _TOOL_MODE_LISTS):
+                        _p2_mcp_ok = False
+                if _p2_mcp_ok:
+                    from gama_core.agent.deferred_tool_stubs import deferred_mcp_catalog as _dmcp
+                    for _n, _t in _dmcp(h, _raw_tools, existing_names=_p2_by_name.keys()):
+                        if _n not in _p2_by_name:
+                            _p2_by_name[_n] = _t
+            except Exception:
+                pass
         _p2_max_schemas = len(_p2_by_name)
         _p2_has_native_loader = "load_tools" in _p2_by_name
         if _p2_def_on:
@@ -260,6 +277,14 @@ def run_agent_p2(harness, text, sid, max_steps=12, model=None, mode="write"):
                 _mdl_p2 = model or _model_canonical()
             except Exception:
                 _mdl_p2 = model
+            try:  # P2_DEFERRED_STUB_TAIL_V1 (batch193)
+                if _p2_def_on:
+                    from gama_core.agent.deferred_tool_stubs import apply_deferred_stubs as _apply_dstubs_p2
+                    _msgs_stub = _apply_dstubs_p2(h, msgs, list(_p2_by_name.values()), _llm_tools)
+                    if isinstance(_msgs_stub, list):
+                        msgs = _msgs_stub
+            except Exception:
+                pass
             try:
                 msgs = _prompt_snapshot_apply(msgs, tools=(_llm_tools or None), sid=sid, model=_mdl_p2)
             except Exception:

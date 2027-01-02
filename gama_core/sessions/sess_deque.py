@@ -13,5 +13,11 @@ def _sess_deque(harness, sid):
         if d is None:
             d = deque(maxlen=HIST_MAX)
             SESSIONS[sid] = d
+            try:  # SESSION_TOMBSTONES_V1: recreated session clears stale deletion marker
+                _td = getattr(h, "_SESS_DELETED", None)
+                if _td is not None:
+                    _td.discard(str(sid))
+            except Exception:
+                pass
         return d
 

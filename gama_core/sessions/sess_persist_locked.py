@@ -59,7 +59,7 @@ def sess_persist_locked(harness):
             _dir_mode = _store_on
             if _dir_mode:
                 _cur_map = {t[0]: t for t in _sig}
-                _deleted = [x for x in list(_SESS_DELETED) if x]
+                _deleted = [x for x in list(_SESS_DELETED) if x and x not in _cur_map]
                 _changed = {k: list(SESSIONS.get(k) or []) for k, _t in _cur_map.items()
                             if _SESS_DIR_LAST_SIG.get(k) != _t}
                 if not _changed and not _deleted and _sig == h._SESS_LAST_SIG:
@@ -115,6 +115,11 @@ def sess_persist_locked(harness):
                     if _failed_n == 0 and not _save_exc:
                         _sess_meta_save()
                         h._SESS_LAST_SIG = _sig
+                        try:  # SESSION_TOMBSTONES_V1 (batch193)
+                            from gama_core.sessions.sess_tombstones import save_tombstones as _save_tombstones
+                            _save_tombstones(h)
+                        except Exception:
+                            pass
             except Exception:
                 pass
             return
@@ -141,6 +146,11 @@ def sess_persist_locked(harness):
             os.replace(tmp, SESSION_FILE)
         _sess_meta_save()
         h._SESS_LAST_SIG = _sig
+        try:  # SESSION_TOMBSTONES_V1 (batch193)
+            from gama_core.sessions.sess_tombstones import save_tombstones as _save_tombstones
+            _save_tombstones(h)
+        except Exception:
+            pass
     except Exception:
         pass
 

@@ -46,6 +46,7 @@ def init_paths(harness):
     SESSION_FILE = os.path.join(DATA_DIR, "_sessions.json")
     SESS_META_FILE = os.path.join(DATA_DIR, "_sessions_meta.json")
     SESS_OWNERS_FILE = os.path.join(DATA_DIR, "_session_owners.json")
+    SESS_DELETED_FILE = os.path.join(DATA_DIR, "_sessions_deleted.json")
     _SHARES_FILE = os.path.join(DATA_DIR, "_shares.json")
     _CK_ARCH = os.path.join(DATA_DIR, "_compact_archive")
     _REWIND_DIR = os.path.join(DATA_DIR, "_rewind")
@@ -100,6 +101,7 @@ def init_paths(harness):
     harness.SESSION_FILE = SESSION_FILE
     harness.SESS_META_FILE = SESS_META_FILE
     harness.SESS_OWNERS_FILE = SESS_OWNERS_FILE
+    harness.SESS_DELETED_FILE = SESS_DELETED_FILE
     harness._SHARES_FILE = _SHARES_FILE
     harness._CK_ARCH = _CK_ARCH
     harness._REWIND_DIR = _REWIND_DIR
