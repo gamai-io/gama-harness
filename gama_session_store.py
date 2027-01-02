@@ -20,6 +20,7 @@ except Exception:  # pragma: no cover - non-POSIX fallback
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import tempfile
@@ -34,6 +35,8 @@ STORE_VERSION = 1
 _THREAD_LOCKS = {}
 _THREAD_LOCKS_GUARD = threading.Lock()
 _SQLITE_INIT_LOCK = threading.RLock()
+FTS_VERSION = 1
+_FTS_AVAIL = None
 
 
 def _repo_workdir():
@@ -288,6 +291,247 @@ def _quarantine_sqlite(path):
     return dst if moved else None
 
 
+def _fts_available():
+    """True when sqlite3 has FTS5 compiled in (cached; tests may monkeypatch)."""
+    global _FTS_AVAIL
+    if _FTS_AVAIL is not None:
+        return _FTS_AVAIL
+    try:
+        c = sqlite3.connect(":memory:")
+        try:
+            c.execute("CREATE VIRTUAL TABLE _t USING fts5(x)")
+        finally:
+            c.close()
+        _FTS_AVAIL = True
+    except Exception:
+        _FTS_AVAIL = False
+    return _FTS_AVAIL
+
+
+def _fts_init(conn):
+    if not _fts_available():
+        return False
+    try:
+        conn.execute(
+            "CREATE VIRTUAL TABLE IF NOT EXISTS sessions_fts USING fts5("
+            "sid UNINDEXED, msg_idx UNINDEXED, role UNINDEXED, content, "
+            "tokenize='unicode61')"
+        )
+        return True
+    except Exception:
+        return False
+
+
+def _fts_query(q):
+    toks = re.findall(r"\w+", str(q or ""), re.UNICODE)
+    if not toks:
+        return None
+    return " ".join('"' + t.replace('"', '""') + '"' for t in toks)
+
+
+def _fts_sync_conn(conn, sid, msgs):
+    if not _fts_available():
+        return False
+    try:
+        conn.execute("DELETE FROM sessions_fts WHERE sid = ?", (str(sid),))
+        rows = []
+        for idx, m in enumerate(msgs or []):
+            if not isinstance(m, dict):
+                continue
+            c = m.get("content")
+            if isinstance(c, (dict, list)):
+                try:
+                    c = json.dumps(c, ensure_ascii=False, default=str)
+                except Exception:
+                    c = str(c)
+            if not isinstance(c, str):
+                c = str(c or "")
+            c = c.strip()
+            if not c:
+                continue
+            rows.append((str(sid), str(idx), str(m.get("role") or ""), c[:4000]))
+        if rows:
+            conn.executemany(
+                "INSERT INTO sessions_fts (sid, msg_idx, role, content) VALUES (?, ?, ?, ?)",
+                rows,
+            )
+        return True
+    except Exception:
+        return False
+
+
+def _fts_delete_conn(conn, sid):
+    if not _fts_available():
+        return False
+    try:
+        conn.execute("DELETE FROM sessions_fts WHERE sid = ?", (str(sid),))
+        return True
+    except Exception:
+        return False
+
+
+def _fts_mark_dirty_conn(conn):
+    """Invalidate FTS metadata so the next search rebuilds the index."""
+    try:
+        conn.execute("DELETE FROM meta WHERE key = 'fts_version'")
+        return True
+    except Exception:
+        return False
+
+
+def _fts_gen_conn(conn):
+    try:
+        row = conn.execute("SELECT value FROM meta WHERE key = 'fts_gen'").fetchone()
+        return int(row[0]) if row else 0
+    except Exception:
+        return 0
+
+
+def _fts_bump_gen_conn(conn):
+    """Monotonic write generation; lets backfill detect concurrent writers."""
+    try:
+        cur = _fts_gen_conn(conn)
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES ('fts_gen', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (str(cur + 1),),
+        )
+        return cur + 1
+    except Exception:
+        return None
+
+
+_FTS_BUILD_TTL = 120.0
+
+
+def _fts_lease_release(conn, lease_val):
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("DELETE FROM meta WHERE key = 'fts_build' AND value = ?", (lease_val,))
+        conn.execute("COMMIT")
+    except Exception:
+        try:
+            conn.execute("ROLLBACK")
+        except Exception:
+            pass
+
+
+def _fts_backfill_conn(conn):
+    """Build/rebuild FTS from sessions with a temporary lease and write-generation check.
+
+    Returns True if the index is known fresh (or another process holds a live
+    lease and the caller should fall back to LIKE). Returns False on failure or
+    when a lease is held, so callers can safely use the LIKE fallback."""
+    if not _fts_available():
+        return False
+    try:
+        _fts_init(conn)
+    except Exception:
+        return False
+    token = "%d:%s" % (os.getpid(), os.urandom(6).hex())
+    for _attempt in range(2):
+        try:
+            row = conn.execute("SELECT value FROM meta WHERE key = 'fts_version'").fetchone()
+            if row and str(row[0]) == str(FTS_VERSION):
+                return True
+        except Exception:
+            return False
+        now = time.time()
+        lease_val = "%s|%.3f" % (token, now + _FTS_BUILD_TTL)
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT value FROM meta WHERE key = 'fts_version'").fetchone()
+            if row and str(row[0]) == str(FTS_VERSION):
+                conn.execute("COMMIT")
+                return True
+            lrow = conn.execute("SELECT value FROM meta WHERE key = 'fts_build'").fetchone()
+            if lrow:
+                try:
+                    exp = float(str(lrow[0]).rsplit("|", 1)[1])
+                except Exception:
+                    exp = 0.0
+                if exp > now:
+                    conn.execute("COMMIT")
+                    return False  # another builder; caller falls back to LIKE
+            gen0 = _fts_gen_conn(conn)
+            conn.execute("DELETE FROM sessions_fts")
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES ('fts_build', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (lease_val,),
+            )
+            conn.execute("COMMIT")
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except Exception:
+                pass
+            return False
+        last_rowid = 0
+        ok = True
+        while True:
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                rows = conn.execute(
+                    "SELECT rowid, sid, messages, v FROM sessions "
+                    "WHERE rowid > ? ORDER BY rowid LIMIT 500",
+                    (last_rowid,),
+                ).fetchall()
+                if not rows:
+                    conn.execute("COMMIT")
+                    break
+                for rowid, sid, raw, v in rows:
+                    try:
+                        last_rowid = int(rowid)
+                    except Exception:
+                        last_rowid = last_rowid + 1
+                    if v != STORE_VERSION or not isinstance(sid, str) or not sid:
+                        continue
+                    msgs = _parse_row_msgs(raw, sid)
+                    if msgs is None:
+                        continue
+                    if not _fts_sync_conn(conn, sid, msgs):
+                        raise RuntimeError("fts sync failed")
+                conn.execute("COMMIT")
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                ok = False
+                break
+        if not ok:
+            _fts_lease_release(conn, lease_val)
+            return False
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            lrow = conn.execute("SELECT value FROM meta WHERE key = 'fts_build'").fetchone()
+            if not lrow or str(lrow[0]) != lease_val:
+                conn.execute("COMMIT")
+                return False
+            gen1 = _fts_gen_conn(conn)
+            if gen1 != gen0:
+                conn.execute("COMMIT")
+                _fts_lease_release(conn, lease_val)
+                continue  # writer raced with us; rebuild once more
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES ('fts_version', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (str(FTS_VERSION),),
+            )
+            conn.execute("DELETE FROM meta WHERE key = 'fts_build' AND value = ?", (lease_val,))
+            conn.execute("COMMIT")
+            return True
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except Exception:
+                pass
+            _fts_lease_release(conn, lease_val)
+            return False
+    return False
+
+
 def _sqlite_init_conn(path):
     conn = sqlite3.connect(path, timeout=30)
     conn.isolation_level = None
@@ -304,6 +548,10 @@ def _sqlite_init_conn(path):
             "sid TEXT PRIMARY KEY, messages TEXT NOT NULL, ts REAL NOT NULL, v INTEGER NOT NULL)"
         )
         conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+        try:
+            _fts_init(conn)
+        except Exception:
+            pass
         return conn
     except Exception:
         try:
@@ -563,6 +811,9 @@ def save_session(sid, messages, base=None, hist_max=None):
                     "ts=excluded.ts, v=excluded.v",
                     (s, json.dumps(msgs, ensure_ascii=False, default=str), time.time(), STORE_VERSION),
                 )
+                if not _fts_sync_conn(conn, s, msgs):
+                    _fts_mark_dirty_conn(conn)
+                _fts_bump_gen_conn(conn)
                 conn.execute("COMMIT")
             except Exception:
                 try:
@@ -603,6 +854,9 @@ def delete_session(sid, base=None):
             try:
                 cur = conn.execute("DELETE FROM sessions WHERE sid = ?", (s,))
                 removed = cur.rowcount if cur.rowcount is not None else 0
+                if not _fts_delete_conn(conn, s):
+                    _fts_mark_dirty_conn(conn)
+                _fts_bump_gen_conn(conn)
                 conn.execute("COMMIT")
             except Exception:
                 try:
@@ -665,6 +919,9 @@ def _save_many_sqlite(items, deleted, base):
                     "ts=excluded.ts, v=excluded.v",
                     (s, json.dumps(m, ensure_ascii=False, default=str), time.time(), STORE_VERSION),
                 )
+                if not _fts_sync_conn(conn, s, m):
+                    _fts_mark_dirty_conn(conn)
+                _fts_bump_gen_conn(conn)
                 saved += 1
             except Exception as e:
                 failed += 1
@@ -673,6 +930,9 @@ def _save_many_sqlite(items, deleted, base):
             try:
                 s = _validate_sid(sid)
                 cur = conn.execute("DELETE FROM sessions WHERE sid = ?", (s,))
+                if not _fts_delete_conn(conn, s):
+                    _fts_mark_dirty_conn(conn)
+                _fts_bump_gen_conn(conn)
                 if cur.rowcount and cur.rowcount > 0:
                     removed += 1
             except Exception as e:
@@ -808,6 +1068,9 @@ def append_messages(sid, msgs, base=None):
                         (s, json.dumps(combined, ensure_ascii=False, default=str),
                          time.time(), STORE_VERSION),
                     )
+                    if not _fts_sync_conn(conn, s, combined):
+                        _fts_mark_dirty_conn(conn)
+                    _fts_bump_gen_conn(conn)
                     conn.execute("COMMIT")
                 except Exception:
                     try:
@@ -839,6 +1102,186 @@ def append_message(sid, msg, base=None):
     if not isinstance(msg, dict):
         raise ValueError("message must be a dict")
     return append_messages(sid, [msg], base=base)
+
+
+def _message_text(m):
+    if not isinstance(m, dict):
+        return ""
+    c = m.get("content")
+    if isinstance(c, (dict, list)):
+        try:
+            c = json.dumps(c, ensure_ascii=False, default=str)
+        except Exception:
+            c = str(c)
+    if not isinstance(c, str):
+        c = str(c or "")
+    return c
+
+
+def _sid_batches(allowed, size=800):
+    items = sorted({str(x) for x in allowed})
+    for i in range(0, len(items), size):
+        yield items[i:i + size]
+
+
+def _search_sessions_like(conn, q, limit, allowed_sids=None):
+    ql = str(q or "").lower()
+    if not ql:
+        return []
+    allowed = None if allowed_sids is None else {str(x) for x in allowed_sids}
+    try:
+        scan_max = int(os.environ.get("GAMA_SESSION_LIKE_SCAN_MAX", "1000") or 1000)
+    except Exception:
+        scan_max = 1000
+    scan_max = max(1, scan_max)
+    try:
+        if allowed is None:
+            rows = conn.execute(
+                "SELECT sid, messages, v FROM sessions ORDER BY ts DESC LIMIT ?",
+                (scan_max,),
+            ).fetchall()
+        elif len(allowed) <= 800:
+            marks = ",".join("?" for _ in range(len(allowed)))
+            rows = conn.execute(
+                "SELECT sid, messages, v FROM sessions WHERE sid IN (%s) "
+                "ORDER BY ts DESC LIMIT ?" % marks,
+                sorted(allowed) + [scan_max],
+            ).fetchall()
+        else:
+            collected = []
+            for batch in _sid_batches(allowed):
+                marks = ",".join("?" for _ in range(len(batch)))
+                part = conn.execute(
+                    "SELECT sid, messages, v, ts FROM sessions WHERE sid IN (%s) "
+                    "ORDER BY ts DESC LIMIT ?" % marks,
+                    batch + [scan_max],
+                ).fetchall()
+                collected.extend(part)
+            collected.sort(key=lambda x: float(x[3] or 0), reverse=True)
+            rows = [(sid, raw, v) for sid, raw, v, _ts in collected[:scan_max]]
+    except Exception:
+        return []
+    out = []
+    for sid, raw, v in rows:
+        if v != STORE_VERSION or not isinstance(sid, str) or not sid:
+            continue
+        if allowed is not None and sid not in allowed:
+            continue
+        msgs = _parse_row_msgs(raw, sid)
+        if not msgs:
+            continue
+        for idx, m in enumerate(msgs):
+            c = _message_text(m)
+            low = c.lower()
+            pos = low.find(ql)
+            if pos < 0:
+                continue
+            start = max(0, pos - 60)
+            end = min(len(c), pos + len(str(q)) + 60)
+            snip = ("..." if start else "") + c[start:end].replace("\n", " ") + ("..." if end < len(c) else "")
+            out.append({"sid": sid, "msg_idx": idx, "role": str(m.get("role") or ""),
+                        "snippet": snip[:400], "source": "like"})
+            break
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _fts_candidates(conn, fq, limit, allowed):
+    if allowed is None:
+        return conn.execute(
+            "SELECT sid, MIN(rank) AS r FROM sessions_fts "
+            "WHERE sessions_fts MATCH ? GROUP BY sid ORDER BY r LIMIT ?",
+            (fq, limit),
+        ).fetchall()
+    best = {}
+    batches = [sorted(allowed)] if len(allowed) <= 800 else list(_sid_batches(allowed))
+    for batch in batches:
+        marks = ",".join("?" for _ in range(len(batch)))
+        rows = conn.execute(
+            "SELECT sid, MIN(rank) AS r FROM sessions_fts "
+            "WHERE sessions_fts MATCH ? AND sid IN (%s) GROUP BY sid ORDER BY r LIMIT ?" % marks,
+            [fq] + batch + [limit],
+        ).fetchall()
+        for sid, r in rows:
+            key = str(sid)
+            try:
+                rv = float(r)
+            except Exception:
+                rv = 0.0
+            if key not in best or rv < best[key]:
+                best[key] = rv
+    return sorted(best.items(), key=lambda kv: kv[1])[:limit]
+
+
+def search_sessions(q, limit=20, base=None, allowed_sids=None):
+    """Search stored session message content in SQLite mode (FTS5 with LIKE fallback).
+
+    Returns at most one best-ranked message hit per session. If ``allowed_sids``
+    is supplied, only those sessions are considered (prevents foreign rows or
+    one chatty session starving another user's results)."""
+    try:
+        limit = max(1, min(200, int(limit)))
+    except (TypeError, ValueError):
+        limit = 20
+    query = str(q or "").strip()
+    if not query or not sqlite_enabled():
+        return []
+    allowed = None
+    if allowed_sids is not None:
+        try:
+            allowed = {str(x) for x in allowed_sids}
+        except Exception:
+            allowed = set()
+        if not allowed:
+            return []
+    try:
+        path = sqlite_path(base)
+    except Exception:
+        return []
+    if not os.path.lexists(path) or os.path.islink(path):
+        return []
+    conn = None
+    try:
+        conn = _sqlite_conn(base)
+        if not _fts_available():
+            return _search_sessions_like(conn, query, limit, allowed_sids=allowed)
+        if not _fts_backfill_conn(conn):
+            return _search_sessions_like(conn, query, limit, allowed_sids=allowed)
+        fq = _fts_query(query)
+        if not fq:
+            return _search_sessions_like(conn, query, limit, allowed_sids=allowed)
+        out = []
+        try:
+            cand = _fts_candidates(conn, fq, limit, allowed)
+            for sid, _r in cand[:limit]:
+                row = conn.execute(
+                    "SELECT msg_idx, role, snippet(sessions_fts, 3, '[', ']', '...', 12) "
+                    "FROM sessions_fts WHERE sessions_fts MATCH ? AND sid = ? ORDER BY rank LIMIT 1",
+                    (fq, sid),
+                ).fetchone()
+                if not row:
+                    continue
+                msg_idx, role, snip = row
+                try:
+                    mi = int(msg_idx)
+                except Exception:
+                    mi = 0
+                out.append({"sid": str(sid), "msg_idx": mi, "role": str(role or ""),
+                            "snippet": str(snip or "")[:400], "source": "fts"})
+        except Exception:
+            out = []
+        if out:
+            return out
+        return _search_sessions_like(conn, query, limit, allowed_sids=allowed)
+    except Exception:
+        return []
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def session_count(base=None):

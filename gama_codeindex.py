@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """gama_codeindex — semantic (embed) / lexical code index.
 
-index_repo(path, max_files=500)  -> scans .py/.md/.ts, chunks by def/class
+index_repo(path, max_files=500)  -> scans .py/.js/.ts/.tsx/.go/.rs/.md, chunks by tree-sitter def/class (regex fallback)
                                     boundaries (~800 chars), writes to SQLite
                                     /tmp/gama_work/codeindex.db (chunks + meta).
 search(path, query, k=10, db_path=None, include=None, exclude=None,
@@ -55,8 +55,9 @@ EMBED_DEFAULT_HOSTS = "api.deepinfra.com"
 # SSRF guard: embed POST smije ici na localhost + hostove iz GAMA_CODEINDEX_EMBED_HOSTS
 # (osim uz eksplicitni GAMA_CODEINDEX_EMBED_ALLOW=1).
 EMBED_LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
-EXTS = (".py", ".md", ".ts")
+EXTS = (".py", ".pyi", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".go", ".rs", ".md")
 MAX_CHUNK = 800
+CHUNKER_VERSION = 2
 MAX_FILES = int(os.environ.get("GAMA_CODEINDEX_MAX_FILES", "0") or 0)
 SKIP_DIRS = {"__pycache__", "node_modules", ".git", ".venv", "venv", "dist", "build"}
 
@@ -308,10 +309,18 @@ def _cos(a, b):
 
 
 # -------------------------------------------------------------- chunking ----
+def _split_text_lines(text):
+    """Split only on newline (tree-sitter row semantics; avoids splitlines splits on \\f/\\u2028)."""
+    lines = str(text or "").split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return lines
+
+
 def _chunk_file(text, max_chars=MAX_CHUNK):
     """Return [(line, text)] — new boundaries at def/class/function/heading,
     hard-split if a piece is > max_chars."""
-    lines = text.splitlines()
+    lines = _split_text_lines(text)
     parts = []
     cur, start = [], 1
     for i, ln in enumerate(lines, 1):
@@ -329,7 +338,7 @@ def _chunk_file(text, max_chars=MAX_CHUNK):
             continue
         buf, ln0 = [], start
         acc = 0
-        for j, ln in enumerate(body.splitlines()):
+        for j, ln in enumerate(_split_text_lines(body)):
             if buf and acc + len(ln) + 1 > max_chars:
                 out.append((ln0, "\n".join(buf)))
                 ln0 = start + j
@@ -349,6 +358,71 @@ def _symbol(body, path):
     if m:
         return m.group(1).strip()[:60]
     return os.path.basename(path)
+
+
+def _chunk_file_ts(text, path, max_chars=MAX_CHUNK):
+    """Tree-sitter based chunks [(line, body, symbol)] or None if parser unavailable."""
+    try:
+        from gama_core.integrations import code_ts as _code_ts
+        defs = _code_ts.extract_definitions(text, path)
+    except Exception:
+        defs = None
+    if defs is None:
+        return None
+    lines = _split_text_lines(text)
+    if not lines:
+        return []
+    base = os.path.basename(path)
+    starts = {1: base}
+    for d in defs:
+        if not isinstance(d, dict):
+            continue
+        try:
+            ln = int(d.get("line") or 0)
+        except Exception:
+            continue
+        if ln < 1 or ln > len(lines):
+            continue
+        nm = str(d.get("name") or "").strip()[:80]
+        if ln not in starts:
+            starts[ln] = nm or base
+        elif starts.get(ln) == base and nm:
+            starts[ln] = nm
+        elif nm and nm not in str(starts.get(ln) or "").split("/"):
+            # keep multiple same-line definitions findable (e.g. minified JS)
+            starts[ln] = (str(starts.get(ln) or base) + "/" + nm)[:120]
+    ordered = sorted(starts)
+    parts = []
+    for i, st in enumerate(ordered):
+        en = ordered[i + 1] - 1 if i + 1 < len(ordered) else len(lines)
+        if en < st:
+            continue
+        body = "\n".join(lines[st - 1:en])
+        sym = starts.get(st) or base
+        if len(body) <= max_chars:
+            parts.append((st, body, sym))
+            continue
+        buf, ln0, acc = [], st, 0
+        for j, ln in enumerate(_split_text_lines(body)):
+            if buf and acc + len(ln) + 1 > max_chars:
+                parts.append((ln0, "\n".join(buf), sym))
+                ln0 = st + j
+                buf, acc = [], 0
+            buf.append(ln)
+            acc += len(ln) + 1
+        if buf:
+            parts.append((ln0, "\n".join(buf), sym))
+    return parts
+
+
+def _chunk_file_auto(text, path, max_chars=MAX_CHUNK):
+    try:
+        ts_chunks = _chunk_file_ts(text, path, max_chars)
+    except Exception:
+        ts_chunks = None
+    if ts_chunks is not None:
+        return ts_chunks
+    return [(ln, body, _symbol(body, path)) for ln, body in _chunk_file(text, max_chars)]
 
 
 def _resolve_max_files(max_files):
@@ -427,6 +501,7 @@ def index_repo(path, max_files=None, db_path=None, embed_url=None):
         files = _iter_files(root, limit)
         capped = bool(limit > 0 and len(files) >= limit)
         existing = dict(conn.execute("SELECT file, MAX(mtime) FROM chunks GROUP BY file"))
+        force_all = str(_meta_get(conn, "chunker_version", "") or "") != str(CHUNKER_VERSION)
         seen = set()
         n_new = n_skip = 0
 
@@ -436,7 +511,7 @@ def index_repo(path, max_files=None, db_path=None, embed_url=None):
                 mt = os.path.getmtime(f)
             except OSError:
                 continue
-            if f in existing and abs(existing[f] - mt) < 1e-3:
+            if (not force_all) and f in existing and abs(existing[f] - mt) < 1e-3:
                 n_skip += 1
                 continue
             try:
@@ -444,20 +519,20 @@ def index_repo(path, max_files=None, db_path=None, embed_url=None):
                     text = fh.read()
             except OSError:
                 continue
-            chunks = _chunk_file(text)
+            chunks = _chunk_file_auto(text, f)
             vecs = None
             if mode == "embed" and chunks:
                 try:
-                    vecs = _embed([b for _, b in chunks], url=url)
+                    vecs = _embed([b for _ln, b, _sym in chunks], url=url)
                 except Exception:
                     vecs = None
             conn.execute("DELETE FROM chunks WHERE file=?", (f,))
-            for i, (ln, body) in enumerate(chunks):
+            for i, (ln, body, sym) in enumerate(chunks):
                 vecj = _pack_vec(vecs[i]) if vecs and i < len(vecs) else None
                 conn.execute(
                     "INSERT INTO chunks(file, line, symbol, text, mtime, vec)"
                     " VALUES(?, ?, ?, ?, ?, ?)",
-                    (f, ln, _symbol(body, f), body, mt, vecj),
+                    (f, ln, sym, body, mt, vecj),
                 )
             n_new += 1
 
@@ -468,6 +543,7 @@ def index_repo(path, max_files=None, db_path=None, embed_url=None):
                 n_removed += 1
 
         _meta_set(conn, "mode", mode)
+        _meta_set(conn, "chunker_version", CHUNKER_VERSION)
         _meta_set(conn, "indexed_at", time.time())
         _meta_set(conn, "root", root)
         conn.commit()

@@ -557,6 +557,10 @@ class _ExtractedHarnessHandlerMethods:
             _TOOLSPEC_TLS.raw = None
         except Exception:
             pass
+        try:  # TOOLSET_STALE_V1 (batch192): recall/short-circuit must not leak a toolset to the next request
+            _TOOLSET_V.set(None)
+        except Exception:
+            pass
         try:  # PLAN_MODE_V1: thread reuse -> plan mod se postavlja po zahtjevu
             _plan_mode_set("")
         except Exception:
@@ -3748,11 +3752,32 @@ class _ExtractedHarnessHandlerMethods:
             if not text and bool((body or {}).get("resume")):
                 text = "Continue from where you left off."   # RESUME_EMPTY_OK_V1
             _hist_user_orig = _hist_user_text(text)
+            _slash_allowed_tools = None
+            _slash_model_req = None
+            try:  # CUSTOM_SLASH_STREAM_V1 (batch192): custom commands + allowed-tools parity with /chat
+                _sls = _slash_expand(text)
+                if _sls:
+                    log("SLASH_V1 stream: /%s args=%s" % (_sls["name"], _truncate(_sls["args"], 80)))
+                    text = _sls["prompt"]
+                    if _sls.get("allowed_tools"):
+                        _slash_allowed_tools = list(_sls.get("allowed_tools") or [])
+                    if _sls.get("model"):
+                        # applied only after the session guard succeeds
+                        _slash_model_req = _sls["model"]
+            except Exception:
+                pass
             if not str(text or "").strip() and not (body or {}).get("files") and not (body or {}).get("images"):
                 return _http_json(self, 400, {"ok": False, "err": "no text"})
             _stok0 = self._client_token() or str(CONFIG.get("token") or "")
             if not _sess_claim_new(sid, _stok0) or not _sess_guard(sid, _stok0):  # STREAM_SESS_GUARD_V1
                 return _http_json(self, 403, {"ok": False, "err": "session access denied"})
+            if _slash_model_req:
+                try:
+                    _slash_model_set(sid, _slash_model_req)
+                    if not body.get("model"):
+                        body["model"] = _slash_model_req
+                except Exception:
+                    pass
             # STREAM_PREFLIGHT_PARITY_V1 (2026-12-29): STOP_CMD before budget (a stop must abort old runs even if over budget).
             try:
                 if _re.match(r"(?i)\s*(stani|prekini|stop|dosta|ne treba)\b", str(text or "")):
@@ -3865,6 +3890,16 @@ class _ExtractedHarnessHandlerMethods:
                     _stspec = None
             except Exception:
                 _stspec = None
+            if _slash_allowed_tools:
+                try:  # SLASH_TOOLSET_V1 stream: intersect with caller raw spec, never widen
+                    from gama_core.text.slash_toolset import slash_combine_spec as _s_combine_ts
+                    _stspec, _sls_unk, _sls_app = _s_combine_ts(harness, _stspec, _slash_allowed_tools)
+                    if _sls_app:
+                        log("SLASH_TOOLSET_V1 stream: tools=%s unknown=%s" % (
+                            ",".join((_stspec or [])[:12]) or "-",
+                            ",".join((_sls_unk or [])[:6]) or "-"))
+                except Exception as _ste_s:
+                    log("SLASH_TOOLSET_V1 stream greska: %s" % str(_ste_s)[:120], "warn")
             # STREAM_POLICY_PARITY_V1 (2026-12-29): /chat_stream honors mode/approval + plan mode like /chat.
             try:
                 _own_chat = False
@@ -4800,6 +4835,16 @@ class _ExtractedHarnessHandlerMethods:
                 if _sl:
                     log("SLASH_V1: /%s args=%s" % (_sl["name"], _truncate(_sl["args"], 80)))
                     text = _sl["prompt"]
+                    if _sl.get("allowed_tools"):
+                        try:  # SLASH_TOOLSET_V1 (batch192): command allowed-tools nam uska only
+                            from gama_core.text.slash_toolset import slash_apply_toolset as _s_apply_ts
+                            _s_ti = _s_apply_ts(harness, _sl.get("allowed_tools"))
+                            log("SLASH_TOOLSET_V1: /%s applied=%s tools=%s unknown=%s" % (
+                                _sl["name"], bool(_s_ti.get("applied")),
+                                ",".join((_s_ti.get("allowed_tools") or [])[:12]) or "-",
+                                ",".join((_s_ti.get("unknown") or [])[:6]) or "-"))
+                        except Exception as _ste:
+                            log("SLASH_TOOLSET_V1 greska: %s" % str(_ste)[:120], "warn")
                     if _sl.get("model"):
                         try:
                             _slash_model_set(sid, _sl["model"])
@@ -5239,8 +5284,14 @@ class _ExtractedHarnessHandlerMethods:
                 pass
             if _recall_q:
                 try:
-                    _TOOLSET_V.set({"memory_search", "memory_read"})
-                    _TOOLSPEC_TLS.raw = ["memory_search", "memory_read"]
+                    _rn = {"memory_search", "memory_read"}
+                    _cur_raw = getattr(_TOOLSPEC_TLS, "raw", None)
+                    if _cur_raw is not None:  # SLASH_TOOLSET_V1: never widen an explicit allowlist
+                        _cur_n, _ = _toolset_parse(_cur_raw)
+                        if _cur_n is not None:
+                            _rn = set(_cur_n) & _rn
+                    _TOOLSPEC_TLS.raw = sorted(_rn)
+                    _TOOLSET_V.set(set(_rn) if _rn else {"__none__"})
                 except Exception:
                     pass
                 log("RECALL_ROUTE_V1 sid=%s" % str(sid)[:40])
