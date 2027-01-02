@@ -156,7 +156,8 @@ def test_effective_text_ctx(wt):
 def test_handler_paths():
     hp = import_module("gama_core.web.handler_paths")
     assert isinstance(hp.GET_KNOWN, frozenset) and isinstance(hp.POST_KNOWN, frozenset)
-    assert len(hp.GET_KNOWN) == 140 and len(hp.POST_KNOWN) == 89
+    assert len(hp.GET_KNOWN) == 140 and len(hp.POST_KNOWN) == 90
+    assert "/process" in hp.POST_KNOWN
     for p in ("/admin/system", "/steer", "/jobs", "/metrics/tools"):
         assert p in hp.GET_KNOWN
     assert all(isinstance(p, str) and p.startswith("/") for p in hp.GET_KNOWN | hp.POST_KNOWN)
@@ -264,7 +265,8 @@ def test_real_harness_subprocess(tmp_path):
         sys.path.insert(0, %r)
         import gama_harness as h
         assert len(h.HarnessHandler.GET_KNOWN) == 140
-        assert len(h.HarnessHandler.POST_KNOWN) == 89
+        assert len(h.HarnessHandler.POST_KNOWN) == 90
+        assert "/process" in h.HarnessHandler.POST_KNOWN
         assert isinstance(h.HarnessHandler.GET_KNOWN, frozenset)
         assert hasattr(h, "requests")
         assert h.SYSTEM_PROMPT and h.CODE_PROFILE_PROMPT and h.GENERAL_PROFILE_PROMPT

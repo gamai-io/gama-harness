@@ -638,6 +638,57 @@ class _ExtractedHarnessHandlerMethods:
                 return _http_json(self, 200, {"ok": True, "route": _rec, "answer": _ans})
             except Exception as _e:
                 return _http_json(self, 500, {"ok": False, "err": str(_e)[:200]})
+        if path == "/process":  # PROCESS_API_V1: TUI/API access to harness process registry (list/output/wait/kill)
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
+            if not (self._is_loopback_client() or _token_admin_ok(self._client_token())):
+                return _http_json(self, 403, {"ok": False, "err": "process API requires loopback or admin token"})
+            _pb = self._read_body()
+            if _pb is None:
+                return
+            if not isinstance(_pb, dict):
+                return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
+            _pf = getattr(h, "_nt_process", None)
+            if not callable(_pf):
+                return _http_json(self, 500, {"ok": False, "err": "process tool unavailable"})
+            _sidp = str(_pb.get("sid") or "").strip()
+            _ctokp = self._client_token()
+            if _sidp:
+                if not _sess_can_access(_sidp, _ctokp, self._is_loopback_client()):
+                    return _http_json(self, 403, {"ok": False, "err": "sid pripada drugoj sesiji"})
+            elif not _token_admin_ok(_ctokp):
+                return _http_json(self, 400, {"ok": False, "err": "sid is required"})
+            _pa = dict(_pb)
+            _pa.pop("sid", None)
+            _actp = str(_pa.get("action") or "list").strip().lower()
+            if _actp in ("log", "logs", "tail"):
+                _pa["action"] = "output"
+            elif _actp == "poll":
+                _pa["action"] = "wait"
+            _ctx_tokp = None
+            _cvp = getattr(h, "_CUR_SID_V", None)
+            if _sidp and _cvp is not None:
+                try:
+                    _ctx_tokp = _cvp.set(_sidp)
+                except Exception:
+                    _ctx_tokp = None
+            _pr = None
+            _perr = ""
+            try:
+                _pr = _pf(_pa)
+            except Exception as _pe:
+                _perr = str(_pe)[:160]
+            finally:
+                if _ctx_tokp is not None and _cvp is not None:
+                    try:
+                        _cvp.reset(_ctx_tokp)
+                    except Exception:
+                        pass
+            if _perr:
+                return _http_json(self, 500, {"ok": False, "err": "process: %s" % _perr})
+            if not isinstance(_pr, dict):
+                _pr = {"ok": False, "err": str(_pr)[:160]}
+            return _http_json(self, 200, _pr)
         # JOB_API_V1 (2026-10-21): POST /job (create) i POST /job/<id>/cancel
         if path == "/job" or path.startswith("/job/"):
             if not self._auth_ok():

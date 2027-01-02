@@ -151,6 +151,7 @@ PALETTE_COMMANDS = (
     ("reasoning", "Razmisljanje: prikazi/sakrij", "Ctrl+R"),
     ("diff", "Diff pregled", "d"),
     ("diag", "Dijagnostika / testovi", "F8"),
+    ("jobs", "Poslovi / procesi (/jobs)", "/jobs"),
     ("plan", "Plan mod (/plan on|off)", "/plan"),
     ("build", "Build mod (/build)", "/build"),
     ("plan_show", "Prikazi plan (/plan_show)", "/plan_show"),
@@ -186,6 +187,11 @@ SLASH_COMMANDS = {
     "/reasoning": "reasoning",
     "/diff": "diff",
     "/diag": "diag",
+    "/jobs": "jobs",
+    "/tasks": "jobs",
+    "/aktivnost": "jobs",
+    "/poslovi": "jobs",
+    "/activity": "jobs",
     "/approvals": "approvals",
     "/pending": "approvals",
     "/approve": "approve",
@@ -388,7 +394,7 @@ HELP_LINES = (
     "         strelice gore/dolje = historija unosa",
     "Slash:   /clear /model X /status /stop /undo /help /sesije",
     "         /theme <ime> /keybinds /notify on|off",
-    "         /tools /reasoning /diff /diag",
+    "         /tools /reasoning /diff /diag /jobs (/poslovi /activity)",
     "         /permissions [mode] (ili /perm) - dozvole",
     "         /approvals (/pending) /approve_edit ID [session|project] /deny_edit ID",
     "         /pending_edit ID  /approve ID  /deny ID",
@@ -402,6 +408,7 @@ HELP_LINES = (
     "         gruvbox monokai tokyo catppuccin paper matrix contrast",
     "PgUp/PgDn skrol",
     "Diff:    n/p fajl · j/k/PgDn/PgUp skrol · g/G home/end",
+    "Jobs:    /jobs · j/k izbor · l detalj · c cancel · w wait · r refresh · Esc nazad",
     "Ctrl+C   izlaz",
     "Esc      zatvori overlay / stop",
 )
@@ -437,6 +444,7 @@ I18N = {
     "palette.reasoning": {"bs": "Razmisljanje: prikazi/sakrij", "en": "Reasoning: show/hide"},
     "palette.diff": {"bs": "Diff pregled", "en": "Diff view"},
     "palette.diag": {"bs": "Dijagnostika / testovi", "en": "Diagnostics / tests"},
+    "palette.jobs": {"bs": "Poslovi / procesi (/jobs)", "en": "Jobs / processes (/jobs)"},
     "palette.plan": {"bs": "Plan mod (/plan on|off)", "en": "Plan mode (/plan on|off)"},
     "palette.build": {"bs": "Build mod (/build)", "en": "Build mode (/build)"},
     "palette.plan_show": {"bs": "Prikazi plan (/plan_show)", "en": "Show plan (/plan_show)"},
@@ -489,7 +497,7 @@ HELP_LINES_EN = (
     "         up/down arrows = input history",
     "Slash:   /clear /model X /status /stop /undo /help /sessions",
     "         /theme <name> /keybinds /notify on|off",
-    "         /tools /reasoning /diff /diag",
+    "         /tools /reasoning /diff /diag /jobs (/poslovi /activity)",
     "         /permissions [mode] (or /perm) - permissions",
     "         /approvals (/pending) /approve_edit ID [session|project] /deny_edit ID",
     "         /pending_edit ID  /approve ID  /deny ID",
@@ -504,6 +512,7 @@ HELP_LINES_EN = (
     "         gruvbox monokai tokyo catppuccin paper matrix contrast",
     "PgUp/PgDn scroll",
     "Diff:    n/p file · j/k/PgDn/PgUp scroll · g/G home/end",
+    "Jobs:    /jobs · j/k select · l detail · c cancel · w wait · r refresh · Esc back",
     "Ctrl+C   exit",
     "Esc      close overlay / stop",
 )
@@ -1480,6 +1489,216 @@ def _http(method, path, body=None, token="", base=DEFAULT_BASE, timeout=60):
         return {"ok": False, "status": 0, "err": str(e)[:300]}
 
 
+def get_agents_status(token="", base=DEFAULT_BASE, timeout=15):
+    """GET /agents/status."""
+    return _http("GET", "/agents/status", token=token, base=base, timeout=timeout)
+
+
+def get_bg_jobs(token="", base=DEFAULT_BASE, timeout=15):
+    """GET /jobs (background jobs list)."""
+    return _http("GET", "/jobs", token=token, base=base, timeout=timeout)
+
+
+_GET_BG_JOBS_ORIG = get_bg_jobs
+
+
+def get_job_detail(jid, token="", base=DEFAULT_BASE, timeout=15):
+    """GET /jobs?id=<id>."""
+    q = urllib.parse.quote(str(jid or ""), safe="")
+    return _http("GET", "/jobs?id=" + q, token=token, base=base, timeout=timeout)
+
+
+def cancel_job_http(jid, token="", base=DEFAULT_BASE, timeout=15):
+    """POST /job/<id>/cancel."""
+    q = urllib.parse.quote(str(jid or ""), safe="")
+    return _http("POST", "/job/%s/cancel" % q, {}, token=token, base=base, timeout=timeout)
+
+
+def cancel_subagent_http(jid, token="", base=DEFAULT_BASE, timeout=15):
+    """POST /subagents/cancel {"id": jid}."""
+    return _http("POST", "/subagents/cancel", {"id": str(jid or "")},
+                 token=token, base=base, timeout=timeout)
+
+
+def process_action_http(action, sid="", pid=None, tail=100, token="",
+                        base=DEFAULT_BASE, timeout=60, wait_timeout=None):
+    """POST /process {"action", "sid", "pid", "tail", "timeout"}."""
+    act = str(action or "")
+    body = {"action": act, "sid": str(sid or "")}
+    if pid is not None and str(pid) != "":
+        try:
+            body["pid"] = int(pid)
+        except (TypeError, ValueError):
+            body["pid"] = str(pid)
+    if act in ("log", "logs", "output", "tail") and tail is not None:
+        try:
+            body["tail"] = int(tail)
+        except (TypeError, ValueError):
+            pass
+    if wait_timeout is not None:
+        try:
+            body["timeout"] = max(1, min(120, int(wait_timeout)))
+        except (TypeError, ValueError):
+            pass
+    if act == "wait" and wait_timeout is not None:
+        try:
+            timeout = max(10, min(130, int(wait_timeout) + 5))
+        except (TypeError, ValueError):
+            pass
+    return _http("POST", "/process", body, token=token, base=base, timeout=timeout)
+
+
+_JOB_TERMINAL_STATES = frozenset((
+    "done", "completed", "complete", "finished", "success", "succeeded", "ok",
+    "failed", "error", "cancelled", "canceled", "killed", "timeout", "timed_out",
+    "exited", "stopped",
+))
+
+
+def _job_state_of(resp):
+    d = resp.get("data") if isinstance(resp, dict) else None
+    if isinstance(d, dict):
+        j = d.get("job") if isinstance(d.get("job"), dict) else d
+        return str(j.get("state") or j.get("status") or "").lower()
+    return ""
+
+
+def job_wait_http(jid, timeout_s=30, token="", base=DEFAULT_BASE):
+    """Poll GET /jobs?id= until terminal state or timeout; return last response."""
+    try:
+        limit = max(0.0, float(timeout_s))
+    except (TypeError, ValueError):
+        limit = 30.0
+    t0 = time.time()
+    r = get_job_detail(jid, token=token, base=base, timeout=15)
+    while True:
+        if not isinstance(r, dict) or not r.get("ok"):
+            return r
+        if _job_state_of(r) in _JOB_TERMINAL_STATES:
+            return r
+        if time.time() - t0 >= limit:
+            if isinstance(r, dict):
+                r = dict(r)
+                r["timed_out"] = True
+            return r
+        time.sleep(min(1.0, max(0.05, limit - (time.time() - t0))))
+        r = get_job_detail(jid, token=token, base=base, timeout=15)
+
+
+def _as_list(v):
+    if isinstance(v, dict):
+        out = []
+        for k, x in v.items():
+            if isinstance(x, dict):
+                x = dict(x)
+                x.setdefault("id", k)
+                out.append(x)
+        return out
+    return [x for x in v if isinstance(x, dict)] if isinstance(v, (list, tuple)) else []
+
+
+def activity_items(status_data, jobs_data=None):
+    """Normalize /agents/status + /jobs into deduped scrubbed activity rows.
+
+    Includes agents/subagents/processes/jobs (kind agent|sub|proc|job).
+    Keeps legacy keys state/preview/raw for compatibility with older callers.
+    """
+    rows = normalize_activity_rows(status_data if isinstance(status_data, dict) else {},
+                                   jobs_data if jobs_data is not None else None)
+    out = []
+    try:
+        for r in rows:
+            if not isinstance(r, dict):
+                continue
+            d = dict(r)
+            d["state"] = d.get("status") or d.get("state") or ""
+            d["preview"] = d.get("preview") or d.get("summary") or ""
+            d["raw"] = {
+                "kind": d.get("kind"), "id": d.get("id"),
+                "status": d.get("status"), "sid": d.get("sid"),
+                "preview": d.get("preview"), "pid": d.get("pid"),
+            }
+            out.append(d)
+        return out
+    except Exception:
+        return out
+
+
+def activity_rows(items):
+    rows = []
+    for it in items or []:
+        if not isinstance(it, dict):
+            continue
+        rows.append(_scrub_secrets("%-4s %-14s %-10s %s" % (
+            it.get("kind") or "?", truncate(it.get("id"), 14),
+            truncate(it.get("state"), 10), truncate(it.get("preview"), 80))))
+    return rows
+
+
+def activity_counts(items):
+    c = {"job": 0, "sub": 0, "proc": 0, "agent": 0}
+    for it in items or []:
+        if isinstance(it, dict) and it.get("kind") in c:
+            c[it["kind"]] += 1
+    return c
+
+
+def activity_title(items, idx=0):
+    c = activity_counts(items)
+    n = len(items or [])
+    t = "Poslovi/procesi: jobs %d sub %d proc %d" % (c["job"], c["sub"], c["proc"])
+    if n:
+        i = min(max(_as_int(idx, 0), 0), n - 1)
+        t += " [%d/%d %s]" % (i + 1, n, truncate(items[i].get("id"), 16))
+    return _scrub_secrets(t + " (r/Enter/c/w/q)")
+
+
+def job_detail_lines(resp, limit=200):
+    d = resp.get("data") if isinstance(resp, dict) else None
+    if isinstance(resp, dict) and not resp.get("ok", True):
+        return [_scrub_secrets("[err] %s %s" % (resp.get("status", ""), resp.get("err", "")), 300)]
+    if isinstance(d, dict) and isinstance(d.get("job"), dict):
+        d = d["job"]
+    if not isinstance(d, dict):
+        return ["(nema detalja)"]
+    lines = []
+    for k, v in d.items():
+        if isinstance(v, (dict, list)):
+            try:
+                v = json.dumps(v, ensure_ascii=False)
+            except Exception:
+                v = str(v)
+        for ln in str(v if v is not None else "").splitlines() or [""]:
+            lines.append(_scrub_secrets("%s: %s" % (k, ln), 300))
+    if len(lines) > limit:
+        lines = lines[:limit] + ["... (%d linija skraceno)" % (len(lines) - limit)]
+    return lines or ["(prazno)"]
+
+
+def process_output_lines(resp, limit=200):
+    if isinstance(resp, dict) and not resp.get("ok", True):
+        return [_scrub_secrets("[err] %s %s" % (resp.get("status", ""), resp.get("err", "")), 300)]
+    d = resp.get("data") if isinstance(resp, dict) else resp
+    text = ""
+    if isinstance(d, dict):
+        for k in ("output", "log", "logs", "text", "stdout", "tail"):
+            v = d.get(k)
+            if v:
+                text = "\n".join(str(x) for x in v) if isinstance(v, list) else str(v)
+                break
+        else:
+            try:
+                text = json.dumps(d, ensure_ascii=False)
+            except Exception:
+                text = str(d)
+    elif d is not None:
+        text = str(d)
+    lines = [_scrub_secrets(ln, 300) for ln in text.splitlines()]
+    if len(lines) > limit:
+        lines = ["... (%d linija skraceno)" % (len(lines) - limit)] + lines[-limit:]
+    return lines or ["(nema outputa)"]
+
+
 def worktree_action(sid, action="status", token="", base=DEFAULT_BASE, **extra):
     """POST /session/worktree; return normalized {ok, status, data/err}."""
     body = {"sid": str(sid or ""), "action": str(action or "status")}
@@ -1493,6 +1712,152 @@ def worktree_action(sid, action="status", token="", base=DEFAULT_BASE, **extra):
         r = dict(r)
         r["data"] = {}
     return r
+
+
+# ---- Batch 189: HTTP helpers for background jobs / agents / processes ----
+
+def list_bg_jobs(token="", base=DEFAULT_BASE):
+    """GET /jobs -> {ok, jobs:[normalized rows], items, count, status, err}."""
+    r = _http("GET", "/jobs", token=token, base=base, timeout=15)
+    if not isinstance(r, dict):
+        return {"ok": False, "jobs": [], "items": [], "count": 0,
+                "status": 0, "err": "invalid response"}
+    d = r.get("data") if isinstance(r.get("data"), dict) else {}
+    raw = None
+    for src in (d, r):
+        if not isinstance(src, dict):
+            continue
+        for key in ("jobs", "items"):
+            v = src.get(key)
+            if isinstance(v, (list, tuple)):
+                raw = v
+                break
+            if isinstance(v, dict):
+                raw = list(v.values())
+                break
+        if raw is not None:
+            break
+    if raw is None and isinstance(d.get("data"), (list, tuple)):
+        raw = d.get("data")
+    jobs = []
+    for it in (raw or []):
+        try:
+            row = normalize_job_row(it)
+        except Exception:
+            row = None
+        if isinstance(row, dict):
+            jobs.append(row)
+    return {
+        "ok": bool(r.get("ok")),
+        "jobs": jobs,
+        "items": jobs,
+        "count": len(jobs),
+        "status": r.get("status", 0),
+        "err": r.get("err"),
+    }
+
+
+def get_bg_job(job_id, token="", base=DEFAULT_BASE):
+    """GET /jobs?id=<quoted id> -> raw _http response."""
+    jid = str(job_id or "").strip()
+    if not jid:
+        return {"ok": False, "status": 0, "err": "job id required"}
+    path = "/jobs?id=" + urllib.parse.quote(jid, safe="")
+    return _http("GET", path, token=token, base=base, timeout=15)
+
+
+def cancel_bg_job(job_id, token="", base=DEFAULT_BASE):
+    """POST /job/<quoted id>/cancel with {} body -> raw _http response."""
+    jid = str(job_id or "").strip()
+    if not jid:
+        return {"ok": False, "status": 0, "err": "job id required"}
+    path = "/job/%s/cancel" % urllib.parse.quote(jid, safe="")
+    return _http("POST", path, {}, token=token, base=base, timeout=20)
+
+
+def process_action_api(action, pid=None, tail=100, timeout=30, token="",
+                       base=DEFAULT_BASE, sid=""):
+    """POST /process {action,pid,tail,timeout,sid} -> raw _http response."""
+    body = {
+        "action": str(action or ""),
+        "pid": pid,
+        "tail": tail,
+        "timeout": timeout,
+    }
+    if sid:
+        body["sid"] = str(sid)
+    try:
+        http_to = max(10, min(130, int(timeout) + 5))
+    except Exception:
+        http_to = 60
+    return _http("POST", "/process", body, token=token, base=base, timeout=http_to)
+
+
+def cancel_subagent_api(sub_id, token="", base=DEFAULT_BASE):
+    """POST /subagents/cancel {"id": id} -> raw _http response."""
+    sid = str(sub_id or "").strip()
+    if not sid:
+        return {"ok": False, "status": 0, "err": "subagent id required"}
+    return _http("POST", "/subagents/cancel", {"id": sid}, token=token,
+                 base=base, timeout=15)
+
+
+def get_subagents_status(token="", base=DEFAULT_BASE):
+    """GET /subagents/status -> {ok, items, active, background, running, status, err}."""
+    r = _http("GET", "/subagents/status", token=token, base=base, timeout=15)
+    if not isinstance(r, dict):
+        return {"ok": False, "items": [], "active": [], "background": [],
+                "running": None, "status": 0, "err": "invalid response"}
+    d = r.get("data") if isinstance(r.get("data"), dict) else {}
+    if not d and any(k in r for k in ("active", "background")):
+        d = r
+    active = [dict(x) for x in _act_items(d.get("active"))] if isinstance(d, dict) else []
+    background = [dict(x) for x in _act_items(d.get("background"))] if isinstance(d, dict) else []
+    items = []
+    seen = set()
+    for x in active + background:
+        key = str(x.get("id") or x.get("bg_id") or x.get("sub_sid") or "")
+        if key and key in seen:
+            continue
+        if key:
+            seen.add(key)
+        items.append(x)
+    ok = bool(r.get("ok"))
+    if isinstance(d, dict) and d.get("ok") is False:
+        ok = False
+    err = r.get("err") or (d.get("err") if isinstance(d, dict) else "")
+    return {"ok": ok, "items": items, "active": active, "background": background,
+            "running": d.get("running") if isinstance(d, dict) else None,
+            "status": r.get("status", 0), "err": err}
+
+
+def _api_result_ok(r):
+    """True if _http/API response didn't signal failure (payload ok:false counts)."""
+    try:
+        if not isinstance(r, dict) or not r.get("ok"):
+            return False
+        d = r.get("data")
+        if isinstance(d, dict) and d.get("ok") is False:
+            return False
+        return True
+    except Exception:
+        return False
+
+
+def _api_result_err(r):
+    """Extract scrubbed error text from response (never raises)."""
+    try:
+        if not isinstance(r, dict):
+            return "invalid response"
+        err = r.get("err")
+        d = r.get("data")
+        if not err and isinstance(d, dict):
+            err = d.get("err") or d.get("error")
+        if not err and r.get("status"):
+            err = "HTTP %s" % r.get("status")
+        return _act_scrub(err or "greska", 300)
+    except Exception:
+        return "greska"
 
 
 def _sanitize_attachment_filename(name):
@@ -2869,6 +3234,594 @@ def _scrub_secrets(value, limit=None):
         except Exception:
             pass
     return s
+
+
+# ---- Batch 189: background activity / jobs / process overlay (pure) ----
+
+_ACTIVITY_KINDS = ("job", "sub", "proc", "agent")
+_ACTIVE_BG_STATES = frozenset((
+    "running", "queued", "pending", "starting", "in_progress", "waiting",
+    "active", "open",
+))
+_DONE_BG_STATES = frozenset((
+    "done", "completed", "complete", "ok", "success", "succeeded",
+    "failed", "error", "cancelled", "canceled", "killed", "timeout",
+    "timed_out", "interrupted", "stopped",
+))
+
+
+def _act_scrub(value, limit=120):
+    """Scrub + bound one activity string (never raises)."""
+    try:
+        return truncate(_scrub_secrets(str(value if value is not None else "")), int(limit))
+    except Exception:
+        return ""
+
+
+def _act_num(value):
+    try:
+        if isinstance(value, bool) or value is None or value == "":
+            return None
+        return float(value)
+    except Exception:
+        return None
+
+
+def _act_int_or_none(value):
+    try:
+        if isinstance(value, bool) or value is None or value == "":
+            return None
+        return int(value)
+    except Exception:
+        return None
+
+
+def _act_payload(resp):
+    """Unwrap _http response or return payload dict (never raises)."""
+    if not isinstance(resp, dict):
+        return {}
+    d = resp.get("data")
+    if isinstance(d, dict):
+        out = dict(d)
+        if "ok" not in out and "ok" in resp:
+            out["ok"] = resp.get("ok")
+        if not out.get("err") and resp.get("err"):
+            out["err"] = resp.get("err")
+        return out
+    return dict(resp)
+
+
+def _act_items(value):
+    """Normalize list/tuple/dict-of-dicts to a list of dicts (safe)."""
+    if isinstance(value, (list, tuple)):
+        return [x for x in value if isinstance(x, dict)]
+    if isinstance(value, dict):
+        if any(k in value for k in ("id", "job_id", "pid", "sid", "cmd", "state", "status")):
+            return [value]
+        vals = []
+        for x in value.values():
+            if isinstance(x, dict):
+                vals.append(x)
+        return vals
+    return []
+
+
+def _act_first(d, keys):
+    for k in keys:
+        v = d.get(k)
+        if v not in (None, ""):
+            return v
+    return ""
+
+
+def _act_kind_alias(kind):
+    k = str(kind or "").strip().lower()
+    if k in ("process", "proc", "processes", "p", "procs"):
+        return "proc"
+    if k in ("subagent", "sub", "subs", "subagents"):
+        return "sub"
+    if k in ("job", "jobs", "bg", "bg_job", "bgjob"):
+        return "job"
+    if k in ("agent", "agents"):
+        return "agent"
+    return k or "agent"
+
+
+def normalize_activity_row(kind, item):
+    """Normalize one agent/sub/proc/job record to a scrubbed display row.
+
+    Safe for arbitrary input (returns None for non-dict). Row dict contains:
+    kind, id, pid, status/state, sid, summary/label/title, text/line, style.
+    """
+    if not isinstance(item, dict):
+        return None
+    try:
+        k = _act_kind_alias(kind)
+        if k == "proc":
+            raw_pid = item.get("pid")
+            raw_id = item.get("id")
+            ident_raw = raw_pid if raw_pid not in (None, "") else (
+                raw_id if raw_id not in (None, "") else _act_first(item, ("pid", "id")))
+            pid = _act_int_or_none(ident_raw)
+            ident = str(ident_raw if ident_raw is not None else "").strip()
+        elif k == "agent":
+            raw_id = _act_first(item, ("sid", "id", "session", "session_id"))
+            ident = str(raw_id if raw_id is not None else "").strip()
+            pid = None
+        elif k == "sub":
+            raw_id = _act_first(item, ("id", "bg_id", "sub_sid", "sub_id", "sid"))
+            ident = str(raw_id if raw_id is not None else "").strip()
+            pid = None
+        else:
+            raw_id = _act_first(item, ("id", "job_id", "job", "sid"))
+            ident = str(raw_id if raw_id is not None else "").strip()
+            pid = None
+        if k == "proc":
+            status_raw = _act_first(item, ("status", "state")) or "running"
+        elif k == "agent":
+            status_raw = _act_first(item, ("state", "status")) or "idle"
+        else:
+            status_raw = _act_first(item, ("state", "status"))
+        sid_raw = _act_first(item, ("sid", "session", "parent_sid"))
+        if k == "sub":
+            sid_raw = _act_first(item, ("parent_sid", "sid"))
+        if k == "agent" and not sid_raw:
+            sid_raw = ident
+        if k == "job":
+            summary_raw = _act_first(item, (
+                "preview", "label", "summary", "task", "description", "title",
+                "say", "err", "text"))
+        elif k == "sub":
+            summary_raw = _act_first(item, (
+                "label", "summary", "description", "task", "role", "say", "err",
+                "preview"))
+        elif k == "proc":
+            summary_raw = _act_first(item, (
+                "label", "summary", "cmd", "command", "task", "description",
+                "script"))
+        else:
+            summary_raw = _act_first(item, (
+                "label", "summary", "tool", "path", "title", "last", "task"))
+        summary = _act_scrub(summary_raw, 120)
+        row = {
+            "kind": k,
+            "id": _act_scrub(ident, 80),
+            "status": _act_scrub(status_raw, 40),
+            "state": _act_scrub(status_raw, 40),
+            "sid": _act_scrub(sid_raw, 60),
+            "summary": summary,
+            "label": summary,
+            "preview": summary,
+            "title": summary,
+            "style": k,
+            "pid": pid,
+        }
+        if k in ("sub", "agent", "proc"):
+            tool = _act_first(item, ("tool", "current_tool"))
+            if tool:
+                row["tool"] = _act_scrub(tool, 40)
+            path = _act_first(item, ("path", "file", "cwd"))
+            if path:
+                row["path"] = _act_scrub(path, 80)
+        if k == "sub":
+            role = item.get("role")
+            if role:
+                row["role"] = _act_scrub(role, 40)
+            desc = item.get("description")
+            if desc:
+                row["description"] = _act_scrub(desc, 80)
+        if k == "proc":
+            cmd = _act_first(item, ("cmd", "command"))
+            if cmd:
+                row["cmd"] = _act_scrub(cmd, 80)
+        if k == "job":
+            row["job_id"] = row["id"]
+        engine = _act_first(item, ("engine", "fastpath"))
+        if engine:
+            row["engine"] = _act_scrub(engine, 40)
+        age = _act_num(item.get("age_s"))
+        if age is not None:
+            row["age_s"] = age
+        ms = _act_num(item.get("ms") if item.get("ms") is not None else item.get("last_ms"))
+        if ms is not None:
+            row["ms"] = ms
+        ts = _act_num(item.get("ts"))
+        if ts is not None:
+            row["ts"] = ts
+        if k == "agent":
+            if item.get("last_ms") is not None:
+                row["last_ms"] = _act_int_or_none(item.get("last_ms")) or 0
+            if item.get("since") is not None:
+                row["since"] = _act_int_or_none(item.get("since")) or 0
+        # formatted display line (scrubbed/bounded) cached in row
+        try:
+            row["text"] = format_activity_row(row, 78)
+            row["line"] = row["text"]
+        except Exception:
+            row["text"] = ""
+            row["line"] = ""
+        return row
+    except Exception:
+        return None
+
+
+def normalize_job_row(job):
+    """Normalize one /jobs list item -> activity row (kind=job)."""
+    return normalize_activity_row("job", job)
+
+
+def _merge_activity_rows(old, new):
+    if not isinstance(old, dict):
+        return new
+    if not isinstance(new, dict):
+        return old
+    out = dict(old)
+    for k, v in new.items():
+        if k in ("text", "line"):
+            continue
+        if v not in (None, "", [], {}, ()):
+            out[k] = v
+    try:
+        out["text"] = format_activity_row(out, 78)
+        out["line"] = out["text"]
+    except Exception:
+        pass
+    return out
+
+
+def normalize_activity_rows(status=None, jobs=None):
+    """Unified scrubbed rows from /agents/status payload + /jobs list.
+
+    status: payload dict ({"agents","subagents","processes","jobs"}) or _http
+            response with {"data": {...}}; jobs: /jobs response dict or list.
+    Returns list of normalized row dicts in order agent, sub, proc, job.
+    """
+    out = []
+    try:
+        st = _act_payload(status) if isinstance(status, dict) else {}
+        if isinstance(st, dict) and isinstance(st.get("data"), dict) and not any(
+                k in st for k in ("agents", "subagents", "processes", "jobs")):
+            st = st.get("data")
+        if not isinstance(st, dict):
+            st = {}
+        groups = (
+            ("agents", "agent"),
+            ("subagents", "sub"),
+            ("processes", "proc"),
+        )
+        seen_sub = set()
+        for key, kind in groups:
+            for it in _act_items(st.get(key)):
+                row = normalize_activity_row(kind, it)
+                if not row:
+                    continue
+                if not row.get("id") and row.get("pid") is None:
+                    continue
+                if kind == "sub" and row.get("id"):
+                    if row["id"] in seen_sub:
+                        continue
+                    seen_sub.add(row["id"])
+                out.append(row)
+        # jobs from /agents/status (running) merged/deduped with /jobs list
+        job_list = []
+        job_idx = {}
+        for it in _act_items(st.get("jobs")):
+            row = normalize_activity_row("job", it)
+            if not row:
+                continue
+            jid = row.get("id") or ""
+            if jid and jid in job_idx:
+                job_list[job_idx[jid]] = _merge_activity_rows(job_list[job_idx[jid]], row)
+            else:
+                if jid:
+                    job_idx[jid] = len(job_list)
+                job_list.append(row)
+        jseq = []
+        if isinstance(jobs, dict):
+            jp = _act_payload(jobs)
+            if isinstance(jp, dict):
+                if isinstance(jp.get("jobs"), (list, tuple, dict)):
+                    jseq = _act_items(jp.get("jobs"))
+                elif isinstance(jp.get("items"), (list, tuple, dict)):
+                    jseq = _act_items(jp.get("items"))
+                elif any(k in jp for k in ("id", "job_id", "state")):
+                    jseq = [jp]
+                elif isinstance(jp.get("data"), (list, tuple)):
+                    jseq = _act_items(jp.get("data"))
+        elif isinstance(jobs, (list, tuple)):
+            jseq = _act_items(jobs)
+        for it in jseq:
+            # list_bg_jobs may already return normalized rows
+            if isinstance(it, dict) and it.get("kind") in ("job", "sub", "proc", "agent") \
+                    and it.get("text") and it.get("id"):
+                row = normalize_activity_row("job", it)
+            else:
+                row = normalize_activity_row("job", it)
+            if not row:
+                continue
+            if not row.get("id") and row.get("pid") is None:
+                continue
+            jid = row.get("id") or ""
+            if jid and jid in job_idx:
+                job_list[job_idx[jid]] = _merge_activity_rows(job_list[job_idx[jid]], row)
+            else:
+                if jid:
+                    job_idx[jid] = len(job_list)
+                job_list.append(row)
+        out.extend(job_list)
+        return out
+    except Exception:
+        return out
+
+
+def format_activity_row(row, width=78):
+    """One scrubbed/bounded display line for an activity row (pure)."""
+    try:
+        if not isinstance(row, dict):
+            return ""
+        try:
+            lim = max(8, int(width))
+        except Exception:
+            lim = 78
+        kind = _act_kind_alias(row.get("kind") or "agent")
+        ident = row.get("id")
+        if ident in (None, "") and row.get("pid") is not None:
+            ident = row.get("pid")
+        ident_s = _act_scrub(ident, 16)
+        status_s = _act_scrub(row.get("status") or row.get("state") or "", 12)
+        summary = row.get("summary")
+        if summary in (None, ""):
+            summary = row.get("label")
+        if summary in (None, ""):
+            summary = row.get("preview")
+        if summary in (None, ""):
+            summary = row.get("cmd")
+        if summary in (None, ""):
+            summary = row.get("sid") or ""
+        summary_s = _act_scrub(summary, 72)
+        bits = [kind.ljust(5), ident_s[:16].ljust(16), status_s[:12].ljust(12)]
+        if summary_s:
+            bits.append(summary_s)
+        line = " ".join(bits).rstrip()
+        return truncate(_scrub_secrets(line), lim)
+    except Exception:
+        return ""
+
+
+def format_activity_rows(rows, width=78):
+    """Format list of activity row dicts to display strings (safe/bounded)."""
+    out = []
+    try:
+        if not isinstance(rows, (list, tuple)):
+            return out
+        for r in rows:
+            if isinstance(r, dict):
+                out.append(format_activity_row(r, width))
+            elif isinstance(r, str):
+                out.append(_act_scrub(r, width))
+        return out
+    except Exception:
+        return out
+
+
+def activity_row_styles(rows):
+    """Parallel style list for activity rows (kind or status-based)."""
+    out = []
+    try:
+        if not isinstance(rows, (list, tuple)):
+            return out
+        for r in rows:
+            if not isinstance(r, dict):
+                out.append("dim")
+                continue
+            st = str(r.get("status") or r.get("state") or "").strip().lower()
+            kind = _act_kind_alias(r.get("kind"))
+            if st in ("failed", "error", "cancelled", "canceled", "killed", "timeout"):
+                out.append("del")
+            elif st in ("done", "completed", "ok", "success", "succeeded"):
+                out.append("add")
+            else:
+                out.append(kind)
+        return out
+    except Exception:
+        return out
+
+
+def activity_view(rows):
+    """Return (text_lines, styles) for an activity row list."""
+    return format_activity_rows(rows), activity_row_styles(rows)
+
+
+def format_job_detail(resp, max_lines=80):
+    """Format GET /jobs?id= response payload to bounded scrubbed lines."""
+    try:
+        pay = _act_payload(resp)
+        if not isinstance(pay, dict):
+            pay = {}
+        try:
+            cap = max(1, int(max_lines))
+        except Exception:
+            cap = 80
+        lines = []
+        jid = _act_first(pay, ("job_id", "id"))
+        if jid:
+            lines.append("job: %s" % _act_scrub(jid, 80))
+        status = _act_first(pay, ("state", "status"))
+        if status:
+            lines.append("status: %s" % _act_scrub(status, 60))
+        engine = pay.get("engine")
+        if engine not in (None, ""):
+            lines.append("engine: %s" % _act_scrub(engine, 60))
+        if pay.get("steps") is not None:
+            lines.append("steps: %s" % _act_scrub(pay.get("steps"), 30))
+        if pay.get("sid") not in (None, ""):
+            lines.append("sid: %s" % _act_scrub(pay.get("sid"), 80))
+        if pay.get("timeout"):
+            lines.append("timeout: %s" % _act_scrub(pay.get("timeout"), 20))
+        err = pay.get("err")
+        if err in (None, ""):
+            err = pay.get("error")
+        if err not in (None, ""):
+            for ln in str(err).splitlines()[:10]:
+                lines.append("err: %s" % _act_scrub(ln, 400))
+        say = pay.get("say")
+        if say in (None, ""):
+            say = pay.get("result")
+        if say not in (None, ""):
+            say_s = str(say)
+            slines = say_s.splitlines() or [say_s]
+            room = max(0, cap - len(lines))
+            for ln in slines[:room]:
+                lines.append("say: %s" % _act_scrub(ln, 396))
+            if len(slines) > room and room >= 0 and cap - len(lines) > 0:
+                lines.append("... (+%d linija)" % max(0, len(slines) - room))
+        if len(lines) > cap:
+            lines = lines[:cap]
+        return lines or ["(nema detalja)"]
+    except Exception:
+        return ["(nema detalja)"]
+
+
+def format_process_detail(resp, max_lines=80):
+    """Format POST /process action output (tail lines) to bounded lines."""
+    try:
+        pay = _act_payload(resp)
+        if not isinstance(pay, dict):
+            pay = {}
+        try:
+            cap = max(1, int(max_lines))
+        except Exception:
+            cap = 80
+        lines = []
+        head = []
+        if pay.get("pid") is not None:
+            head.append("pid=%s" % _act_scrub(pay.get("pid"), 20))
+        st = _act_first(pay, ("status", "state"))
+        if st not in (None, ""):
+            head.append("status=%s" % _act_scrub(st, 30))
+        if pay.get("rc") is not None:
+            head.append("rc=%s" % _act_scrub(pay.get("rc"), 20))
+        if pay.get("signal") not in (None, ""):
+            head.append("signal=%s" % _act_scrub(pay.get("signal"), 20))
+        if pay.get("waited_s") is not None:
+            head.append("waited_s=%s" % _act_scrub(pay.get("waited_s"), 20))
+        if pay.get("timeout"):
+            head.append("timeout=true")
+        if pay.get("lines") is not None:
+            head.append("lines=%s" % _act_scrub(pay.get("lines"), 20))
+        if head:
+            lines.append("proc " + " ".join(head))
+        err = pay.get("err")
+        if err in (None, ""):
+            err = pay.get("error")
+        if err not in (None, ""):
+            lines.append("err: %s" % _act_scrub(err, 400))
+        tail = None
+        for k in ("tail", "output", "log", "logs", "stdout", "stderr", "text"):
+            if pay.get(k) not in (None, ""):
+                tail = pay.get(k)
+                break
+        tlines = []
+        if isinstance(tail, (list, tuple)):
+            for x in tail:
+                tlines.extend(str(x).splitlines() or [str(x)])
+        elif tail is not None:
+            tlines = str(tail).splitlines()
+        if tlines:
+            room = max(0, cap - len(lines))
+            if room > 0:
+                for ln in tlines[-room:]:
+                    lines.append(_act_scrub(ln, 400))
+            if len(tlines) > room and room > 0:
+                pass
+        elif not err:
+            lines.append("(nema izlaza)")
+        if len(lines) > cap:
+            lines = lines[:cap]
+        return lines or ["(nema izlaza)"]
+    except Exception:
+        return ["(nema izlaza)"]
+
+
+def format_sub_detail(item, max_lines=60):
+    """Format one subagent status record to bounded scrubbed lines."""
+    try:
+        it = item if isinstance(item, dict) else {}
+        try:
+            cap = max(1, int(max_lines))
+        except Exception:
+            cap = 60
+        lines = []
+        ident = _act_first(it, ("id", "bg_id", "sub_sid", "sub_id"))
+        if ident:
+            lines.append("sub: %s" % _act_scrub(ident, 80))
+        st = _act_first(it, ("status", "state"))
+        if st:
+            lines.append("status: %s" % _act_scrub(st, 60))
+        ps = _act_first(it, ("parent_sid", "sid"))
+        if ps:
+            lines.append("parent_sid: %s" % _act_scrub(ps, 80))
+        role = it.get("role")
+        if role not in (None, ""):
+            lines.append("role: %s" % _act_scrub(role, 80))
+        desc = _act_first(it, ("description", "task"))
+        if desc not in (None, ""):
+            lines.append("task: %s" % _act_scrub(desc, 300))
+        err = it.get("err")
+        if err in (None, ""):
+            err = it.get("error")
+        if err not in (None, ""):
+            lines.append("err: %s" % _act_scrub(err, 400))
+        say = it.get("say")
+        if say not in (None, ""):
+            lines.append("say:")
+            slines = str(say).splitlines() or [str(say)]
+            room = max(0, cap - len(lines))
+            for ln in slines[:room]:
+                lines.append(_act_scrub(ln, 400))
+        return lines[:cap] or ["(nema detalja)"]
+    except Exception:
+        return ["(nema detalja)"]
+
+
+def format_agent_detail(row):
+    """Format local agent row info (no network) to bounded lines."""
+    try:
+        r = row if isinstance(row, dict) else {}
+        lines = []
+        ident = r.get("id") or r.get("sid") or ""
+        if ident:
+            lines.append("agent: %s" % _act_scrub(ident, 80))
+        for key in ("status", "sid", "summary", "tool", "path", "ms", "last_ms"):
+            v = r.get(key)
+            if v not in (None, ""):
+                lines.append("%s: %s" % (key, _act_scrub(v, 300)))
+        return lines[:30] or ["(nema detalja)"]
+    except Exception:
+        return ["(nema detalja)"]
+
+
+def _activity_detail_lines(value):
+    """Normalize jobs_detail (str/list/None) -> list of display lines."""
+    try:
+        if isinstance(value, (list, tuple)):
+            return [str(x) for x in value]
+        if isinstance(value, str):
+            return value.splitlines() if value.strip() else []
+        return []
+    except Exception:
+        return []
+
+
+# aliases (discoverable/testable names)
+normalize_bg_rows = normalize_activity_rows
+normalize_activity_list = normalize_activity_rows
+format_activity_list = format_activity_rows
+format_jobs_rows = format_activity_rows
+format_job_detail_lines = format_job_detail
+format_proc_detail = format_process_detail
+format_process_detail_lines = format_process_detail
+format_sub_detail_lines = format_sub_detail
 
 
 def _one_line(value, limit=None):
@@ -4957,6 +5910,15 @@ class App:
         self.diff_scroll = 0
         self._diff_viewport_rows = 0
         self.diag_open = False
+        self.jobs_open = False
+        self.jobs_detail = []
+        self.jobs_detail_id = ""
+        self.jobs_items = []
+        self.jobs_idx = 0
+        self.jobs_scroll = 0
+        self.jobs_loading = False
+        self.jobs_error = ""
+        self.jobs_msg = ""
         self._last_stream_error = ""
         self.palette_open = False
         self.palette_idx = 0
@@ -6241,6 +7203,614 @@ class App:
     def toggle_diagnostics(self):
         return self.toggle_diag()
 
+    # ---- background jobs / processes overlay (batch 189) ----
+    def _jobs_ctx(self):
+        return (getattr(self, "token", "") or "",
+                getattr(self, "base", DEFAULT_BASE) or DEFAULT_BASE)
+
+    def _jobs_add(self, text):
+        try:
+            fn = getattr(self, "add", None)
+            if callable(fn):
+                fn(text)
+        except Exception:
+            pass
+
+    def _jobs_dispatch_async(self, fn):
+        """Run a jobs overlay network action without blocking the curses UI thread."""
+        if getattr(self, "stdscr", None) is None or getattr(self, "_in_jobs_async", False):
+            return fn()
+        if getattr(self, "_jobs_async_busy", False):
+            self.jobs_msg = "[jobs] prethodna akcija se izvrsava..."
+            self._dirty = True
+            return None
+        self._jobs_async_busy = True
+        self._dirty = True
+
+        def _w():
+            try:
+                self._in_jobs_async = True
+                fn()
+            except Exception as _e:
+                self.jobs_msg = _scrub_secrets("[jobs] greska: %s" % str(_e)[:160], 200)
+            finally:
+                self._in_jobs_async = False
+                self._jobs_async_busy = False
+                self._dirty = True
+
+        threading.Thread(target=_w, daemon=True, name="tui-jobs").start()
+        return None
+
+    def _load_jobs_rows(self):
+        """Fetch /agents/status + /jobs fail-safe; return (rows, err_text)."""
+        tok, base = self._jobs_ctx()
+        st_res = None
+        jb_res = None
+        errs = []
+        try:
+            st_res = get_agents_status(tok, base)
+        except Exception as e:
+            st_res = {"ok": False, "err": str(e)[:160]}
+        st_ok = (isinstance(st_res, dict) and bool(st_res.get("ok"))
+                 and not (isinstance(st_res.get("data"), dict)
+                          and st_res["data"].get("ok") is False))
+        if not st_ok:
+            errs.append(_api_result_err(st_res))
+        try:
+            jb_res = list_bg_jobs(tok, base)
+        except Exception as e:
+            jb_res = {"ok": False, "err": str(e)[:160]}
+        jb_ok = isinstance(jb_res, dict) and bool(jb_res.get("ok"))
+        if not jb_ok:
+            # legacy fallback (raw GET /jobs) only when get_bg_jobs was overridden
+            jb_fn = globals().get("get_bg_jobs")
+            if callable(jb_fn) and jb_fn is not _GET_BG_JOBS_ORIG:
+                try:
+                    jb2 = jb_fn(tok, base)
+                except Exception:
+                    jb2 = None
+                if isinstance(jb2, dict) and jb2.get("ok"):
+                    jb_res = jb2
+                    jb_ok = True
+                else:
+                    errs.append(_api_result_err(jb_res))
+            else:
+                errs.append(_api_result_err(jb_res))
+        rows = normalize_activity_rows(st_res if st_ok else {},
+                                       jb_res if jb_ok else {})
+        err = "; ".join(e for e in errs if e)[:300]
+        return rows, err
+
+    def refresh_jobs(self):
+        """Reload live activity rows from /agents/status + /jobs (never raises)."""
+        prev_id = ""
+        try:
+            sel = self.jobs_selected()
+            if isinstance(sel, dict):
+                prev_id = str(sel.get("id") or "")
+        except Exception:
+            prev_id = ""
+        self.jobs_loading = True
+        self._dirty = True
+        try:
+            rows, err = self._load_jobs_rows()
+        except Exception as e:
+            rows, err = [], _act_scrub(str(e), 160)
+        self.jobs_loading = False
+        self.jobs_items = rows if isinstance(rows, list) else []
+        self.jobs_error = err or ""
+        self.jobs_msg = (_scrub_secrets("[jobs] greska: %s" % self.jobs_error, 200)
+                         if self.jobs_error else "")
+        idx = _as_int(getattr(self, "jobs_idx", 0), 0)
+        if prev_id and self.jobs_items:
+            for i, it in enumerate(self.jobs_items):
+                if isinstance(it, dict) and str(it.get("id") or "") == prev_id:
+                    idx = i
+                    break
+        if self.jobs_items:
+            self.jobs_idx = min(max(idx, 0), len(self.jobs_items) - 1)
+        else:
+            self.jobs_idx = 0
+        self.jobs_scroll = max(0, _as_int(getattr(self, "jobs_scroll", 0), 0))
+        self._dirty = True
+        return self.jobs_items
+
+    def open_jobs(self):
+        """Open jobs/process overlay and load live rows synchronously (fail-safe)."""
+        self.jobs_open = True
+        self.diff_open = False
+        self.diag_open = False
+        self.jobs_detail = []
+        self.jobs_detail_id = ""
+        self.jobs_scroll = 0
+        self.jobs_idx = 0
+        self.jobs_error = ""
+        self.jobs_msg = ""
+        try:
+            rows = self.refresh_jobs()
+        except Exception as e:
+            self.jobs_items = []
+            self.jobs_error = _act_scrub(str(e), 200)
+            rows = []
+        if getattr(self, "jobs_error", ""):
+            self._jobs_add("[jobs] greska: %s"
+                           % truncate(_scrub_secrets(str(self.jobs_error)), 300))
+        elif not rows:
+            self._jobs_add("[jobs] nema aktivnosti")
+        self._dirty = True
+        return True
+
+    def close_jobs(self):
+        self.jobs_open = False
+        self.jobs_detail = []
+        self.jobs_detail_id = ""
+        self.jobs_scroll = 0
+        self.jobs_idx = 0
+        self.jobs_loading = False
+        self.jobs_error = ""
+        self.jobs_msg = ""
+        self._dirty = True
+
+    def jobs_selected(self):
+        items = getattr(self, "jobs_items", None)
+        if not isinstance(items, list) or not items:
+            try:
+                self.jobs_idx = 0
+            except Exception:
+                pass
+            return None
+        idx = min(max(_as_int(getattr(self, "jobs_idx", 0), 0), 0), len(items) - 1)
+        try:
+            self.jobs_idx = idx
+        except Exception:
+            pass
+        row = items[idx]
+        return row if isinstance(row, dict) else None
+
+    def move_jobs(self, delta):
+        items = getattr(self, "jobs_items", None)
+        n = len(items) if isinstance(items, list) else 0
+        if n:
+            cur = _as_int(getattr(self, "jobs_idx", 0), 0)
+            self.jobs_idx = min(max(cur + _as_int(delta, 0), 0), n - 1)
+        else:
+            self.jobs_idx = 0
+        self._dirty = True
+        return self.jobs_idx
+
+    def jobs_move(self, delta):
+        return self.move_jobs(delta)
+
+    def scroll_jobs(self, delta):
+        detail = _activity_detail_lines(getattr(self, "jobs_detail", None))
+        if detail:
+            mx = max(0, len(detail) - 1)
+        else:
+            items = getattr(self, "jobs_items", None)
+            mx = max(0, len(items) - 1) if isinstance(items, list) else 0
+        cur = _as_int(getattr(self, "jobs_scroll", 0), 0)
+        self.jobs_scroll = min(max(cur + _as_int(delta, 0), 0), mx)
+        self._dirty = True
+        return self.jobs_scroll
+
+    @staticmethod
+    def _proc_pid(it):
+        if not isinstance(it, dict):
+            return None
+        return it.get("pid") if it.get("pid") is not None else it.get("id")
+
+    def show_job_detail(self, item=None):
+        """Load detail for selected/given row into jobs_detail (bounded)."""
+        it = item if isinstance(item, dict) else self.jobs_selected()
+        if not it:
+            self.jobs_msg = "(nema odabrane stavke)"
+            self._jobs_add("[jobs] nema odabrane stavke")
+            return False
+        tok, base = self._jobs_ctx()
+        kind = str(it.get("kind") or "").strip().lower()
+        ident = str(it.get("id") if it.get("id") is not None else (it.get("pid") or ""))
+        if kind == "proc":
+            pid = self._proc_pid(it)
+            try:
+                r = process_action_api("output", pid=pid, tail=200, timeout=10,
+                                       token=tok, base=base, sid=getattr(self, "sid", ""))
+            except Exception as e:
+                r = {"ok": False, "err": str(e)[:160]}
+            lines = format_process_detail(r)
+        elif kind == "sub":
+            try:
+                r = get_subagents_status(tok, base)
+            except Exception as e:
+                r = {"ok": False, "err": str(e)[:160]}
+            items = []
+            if isinstance(r, dict):
+                if isinstance(r.get("items"), list):
+                    items = r.get("items")
+                else:
+                    d = r.get("data") if isinstance(r.get("data"), dict) else r
+                    if isinstance(d, dict):
+                        items = _act_items(d.get("active")) + _act_items(d.get("background"))
+            found = None
+            for x in items or []:
+                if not isinstance(x, dict):
+                    continue
+                keys = [str(x.get(k)) for k in ("id", "bg_id", "sub_sid", "sub_id")
+                        if x.get(k) is not None]
+                if ident and ident in keys:
+                    found = x
+                    break
+            if found is None and isinstance(r, dict) and not _api_result_ok(r):
+                lines = ["greska: %s" % _api_result_err(r)]
+            else:
+                lines = format_sub_detail(found if isinstance(found, dict) else it)
+        elif kind == "agent":
+            lines = format_agent_detail(it)
+        else:
+            try:
+                r = get_bg_job(ident, tok, base)
+            except Exception as e:
+                r = {"ok": False, "err": str(e)[:160]}
+            if not _api_result_ok(r):
+                lines = format_job_detail(r)
+                if not any(str(x).startswith("err:") for x in lines):
+                    lines = ["greska: %s" % _api_result_err(r)] + lines
+            else:
+                lines = format_job_detail(r)
+        lines = _activity_detail_lines(lines)
+        self.jobs_detail = lines or ["(nema detalja)"]
+        self.jobs_detail_id = ident
+        self.jobs_scroll = 0
+        self._dirty = True
+        return True
+
+    def jobs_show_detail(self, item=None):
+        return self.show_job_detail(item)
+
+    def _cancel_item(self, it):
+        tok, base = self._jobs_ctx()
+        kind = str((it or {}).get("kind") or "").strip().lower() if isinstance(it, dict) else ""
+        ident = it.get("id") if isinstance(it, dict) else ""
+        if kind == "sub":
+            return cancel_subagent_api(ident, token=tok, base=base)
+        if kind == "proc":
+            return process_action_api("kill", pid=self._proc_pid(it), token=tok,
+                                      base=base, sid=getattr(self, "sid", ""))
+        if kind == "agent":
+            return None
+        return cancel_bg_job(ident, token=tok, base=base)
+
+    def jobs_cancel_selected(self):
+        it = self.jobs_selected()
+        if not it:
+            self.jobs_msg = "(nema odabrane stavke)"
+            self._jobs_add("[jobs] nema odabrane stavke")
+            return False
+        kind = str(it.get("kind") or "").strip().lower()
+        ident = it.get("id") if it.get("id") is not None else it.get("pid")
+        if kind == "agent":
+            self.jobs_msg = _scrub_secrets(
+                "[jobs] agent nema cancel (sid=%s)" % (ident or ""), 200)
+            self._jobs_add(self.jobs_msg)
+            return False
+        try:
+            r = self._cancel_item(it)
+        except Exception as e:
+            r = {"ok": False, "err": str(e)[:160]}
+        ok = _api_result_ok(r)
+        err = "" if ok else _api_result_err(r)
+        self.jobs_msg = _scrub_secrets("[jobs] cancel %s %s: %s" % (
+            kind, ident, "ok" if ok else (err or "greska")), 200)
+        self._jobs_add(self.jobs_msg)
+        if ok:
+            try:
+                self.jobs_open  # noqa
+            except Exception:
+                pass
+        if getattr(self, "jobs_open", False):
+            try:
+                self.refresh_jobs()
+            except Exception:
+                pass
+        return bool(ok)
+
+    def cancel_selected_job(self):
+        return self.jobs_cancel_selected()
+
+    def _jobs_wait_job_id(self, ident, timeout_s, tok, base):
+        t0 = time.time()
+        deadline = t0 + timeout_s
+        steps = max(1, min(40, int(timeout_s / 0.25) + 1)) if timeout_s > 0 else 1
+        last = None
+        timed_out = False
+        for i in range(steps):
+            try:
+                r = get_bg_job(ident, tok, base)
+            except Exception as e:
+                r = {"ok": False, "err": str(e)[:160]}
+            last = r
+            if not _api_result_ok(r):
+                break
+            pay = _act_payload(r)
+            st = str(pay.get("state") or pay.get("status") or "").lower()
+            if not st or st in _DONE_BG_STATES or st not in _ACTIVE_BG_STATES:
+                break
+            if time.time() >= deadline:
+                timed_out = True
+                break
+            if i + 1 >= steps:
+                timed_out = True
+                break
+            time.sleep(0.25)
+        return last if last is not None else {"ok": False, "err": "no response"}, timed_out
+
+    def _jobs_wait_sub_id(self, ident, timeout_s, tok, base):
+        deadline = time.time() + timeout_s
+        steps = max(1, min(40, int(timeout_s / 0.25) + 1)) if timeout_s > 0 else 1
+        last_item = {"id": ident, "status": "?"}
+        timed_out = False
+        api_ok = False
+        final = False
+        for i in range(steps):
+            try:
+                r = get_subagents_status(tok, base)
+            except Exception as e:
+                r = {"ok": False, "err": str(e)[:160]}
+            if isinstance(r, dict) and r.get("ok"):
+                api_ok = True
+                items = []
+                if isinstance(r.get("items"), list):
+                    items = r.get("items")
+                else:
+                    d = r.get("data") if isinstance(r.get("data"), dict) else r
+                    if isinstance(d, dict):
+                        items = _act_items(d.get("active")) + _act_items(d.get("background"))
+                found = None
+                for x in items or []:
+                    if not isinstance(x, dict):
+                        continue
+                    keys = [str(x.get(k)) for k in ("id", "bg_id", "sub_sid", "sub_id")
+                            if x.get(k) is not None]
+                    if ident and ident in keys:
+                        found = x
+                        break
+                if found is None:
+                    last_item = {"id": ident, "status": "done"}
+                    final = True
+                    break
+                last_item = found
+                st = str(found.get("status") or found.get("state") or "").lower()
+                if not st or st in _DONE_BG_STATES or st not in _ACTIVE_BG_STATES:
+                    final = True
+                    break
+            else:
+                break
+            if time.time() >= deadline:
+                timed_out = True
+                break
+            if i + 1 >= steps:
+                timed_out = True
+                break
+            time.sleep(0.25)
+        return last_item, timed_out, api_ok, final
+
+    def jobs_wait_selected(self, timeout=10):
+        """Wait on selected proc/job/subagent (bounded <=10s default)."""
+        it = self.jobs_selected()
+        if not it:
+            self.jobs_msg = "(nema odabrane stavke)"
+            self._jobs_add("[jobs] nema odabrane stavke")
+            return False
+        try:
+            tmo = float(timeout)
+        except Exception:
+            tmo = 10.0
+        if tmo != tmo:  # NaN
+            tmo = 10.0
+        tmo = max(0.0, min(10.0, tmo))
+        tok, base = self._jobs_ctx()
+        kind = str(it.get("kind") or "").strip().lower()
+        ident = str(it.get("id") if it.get("id") is not None else (it.get("pid") or ""))
+        if kind == "agent":
+            self.jobs_msg = _scrub_secrets(
+                "[jobs] agent nema wait (sid=%s)" % (ident or ""), 200)
+            self._jobs_add(self.jobs_msg)
+            return False
+        if kind == "proc":
+            wait_s = max(1, int(round(tmo))) if tmo > 0 else 1
+            try:
+                r = process_action_api("wait", pid=self._proc_pid(it), tail=100,
+                                       timeout=wait_s, token=tok, base=base,
+                                       sid=getattr(self, "sid", ""))
+            except Exception as e:
+                r = {"ok": False, "err": str(e)[:160]}
+            self.jobs_detail = format_process_detail(r)
+            self.jobs_detail_id = ident
+            self.jobs_scroll = 0
+            ok = _api_result_ok(r)
+            err = "" if ok else _api_result_err(r)
+            self.jobs_msg = _scrub_secrets("[jobs] wait proc %s: %s" % (
+                ident, "ok" if ok else (err or "greska")), 200)
+            self._jobs_add(self.jobs_msg)
+            self._dirty = True
+            return bool(ok)
+        if kind == "sub":
+            try:
+                last_item, timed_out, api_ok, final = self._jobs_wait_sub_id(
+                    ident, tmo, tok, base)
+            except Exception:
+                last_item, timed_out, api_ok, final = (
+                    {"id": ident, "status": "greska"}, False, False, False)
+            self.jobs_detail = format_sub_detail(last_item)
+            self.jobs_detail_id = ident
+            self.jobs_scroll = 0
+            st = str((last_item or {}).get("status") or "")
+            self.jobs_msg = _scrub_secrets("[jobs] wait sub %s: %s%s" % (
+                ident, st or "?", " (timeout)" if timed_out else ""), 200)
+            self._jobs_add(self.jobs_msg)
+            self._dirty = True
+            return bool(api_ok and final and not timed_out)
+        # job
+        try:
+            last, timed_out = self._jobs_wait_job_id(ident, tmo, tok, base)
+        except Exception as e:
+            last, timed_out = {"ok": False, "err": str(e)[:160]}, False
+        self.jobs_detail = format_job_detail(last)
+        self.jobs_detail_id = ident
+        self.jobs_scroll = 0
+        pay = _act_payload(last)
+        st = str(pay.get("state") or pay.get("status") or "")
+        ok = _api_result_ok(last) and not timed_out
+        if ok:
+            for row in getattr(self, "jobs_items", None) or []:
+                if isinstance(row, dict) and str(row.get("id") or "") == ident and st:
+                    row["status"] = st
+                    row["state"] = st
+                    try:
+                        row["text"] = format_activity_row(row, 78)
+                        row["line"] = row["text"]
+                    except Exception:
+                        pass
+        self.jobs_msg = _scrub_secrets("[jobs] wait job %s: %s%s" % (
+            ident, st or "?", " (timeout)" if timed_out else ""), 200)
+        self._jobs_add(self.jobs_msg)
+        self._dirty = True
+        return bool(ok)
+
+    def wait_selected_job(self, timeout=10):
+        return self.jobs_wait_selected(timeout)
+
+    def handle_jobs_command(self, arg=""):
+        raw = str(arg or "").strip()
+        try:
+            parts = shlex.split(raw) if raw else []
+        except Exception:
+            parts = raw.split()
+        sub = parts[0].lower() if parts else ""
+        rest = parts[1:]
+        usage = ("[jobs] koristi: /jobs [refresh|next|prev|detail|log|cancel|wait]"
+                 " ili /jobs show <id> | logs <pid> | kill <pid>")
+        tok, base = self._jobs_ctx()
+        if sub in ("", "open", "list", "ls"):
+            self.open_jobs()
+            return True
+        if sub in ("refresh", "r"):
+            self.jobs_open = True
+            self.refresh_jobs()
+            if getattr(self, "jobs_error", ""):
+                self._jobs_add("[jobs] greska: %s"
+                               % truncate(_scrub_secrets(str(self.jobs_error)), 300))
+            return True
+        if sub in ("next", "n"):
+            self.jobs_move(1)
+            return True
+        if sub in ("prev", "p", "back", "previous"):
+            self.jobs_move(-1)
+            return True
+        if sub in ("first", "top", "g"):
+            self.jobs_move(-10 ** 9)
+            return True
+        if sub in ("last", "bottom", "G"):
+            self.jobs_move(10 ** 9)
+            return True
+        if sub in ("show", "detail", "l", "enter"):
+            if rest:
+                jid = rest[0]
+                try:
+                    r = get_bg_job(jid, tok, base)
+                except Exception as e:
+                    r = {"ok": False, "err": str(e)[:160]}
+                self._jobs_add("[jobs] " + "\n".join(format_job_detail(r)))
+                return True
+            self.jobs_show_detail()
+            return True
+        if sub in ("log", "logs", "output", "tail"):
+            if rest:
+                r = process_action_api("output", pid=rest[0], tail=100,
+                                       timeout=10, token=tok, base=base,
+                                       sid=getattr(self, "sid", ""))
+                self._jobs_add("[jobs] " + "\n".join(format_process_detail(r)))
+                return True
+            self.jobs_show_detail()
+            return True
+        if sub == "kill":
+            if not rest or not str(rest[0]).isdigit():
+                self._jobs_add("[jobs] koristi: /jobs kill <pid>")
+                return True
+            r = process_action_api("kill", pid=int(rest[0]), token=tok, base=base,
+                                       sid=getattr(self, "sid", ""))
+            ok = _api_result_ok(r)
+            self._jobs_add(_scrub_secrets("[jobs] kill %s: %s" % (
+                rest[0], "ok" if ok else _api_result_err(r)), 200))
+            return True
+        if sub in ("cancel", "c", "stop"):
+            if rest:
+                jid = rest[0]
+                known = None
+                items = getattr(self, "jobs_items", None)
+                if isinstance(items, list):
+                    for i in items:
+                        if isinstance(i, dict) and str(i.get("id") or "") == jid:
+                            known = i
+                            break
+                if known is None:
+                    if jid.isdigit():
+                        known = {"kind": "proc", "id": jid, "pid": int(jid)}
+                    else:
+                        known = {"kind": "job", "id": jid}
+                try:
+                    r = self._cancel_item(known)
+                except Exception as e:
+                    r = {"ok": False, "err": str(e)[:160]}
+                ok = _api_result_ok(r)
+                self._jobs_add(_scrub_secrets("[jobs] cancel %s: %s" % (
+                    jid, "ok" if ok else _api_result_err(r)), 200))
+                if ok and getattr(self, "jobs_open", False):
+                    try:
+                        self.refresh_jobs()
+                    except Exception:
+                        pass
+                return True
+            self.jobs_cancel_selected()
+            return True
+        if sub in ("wait", "w"):
+            if rest:
+                target = rest[0]
+                secs = 10.0
+                if len(rest) > 1:
+                    try:
+                        secs = float(rest[1])
+                    except Exception:
+                        secs = 10.0
+                secs = max(0.0, min(10.0, secs))
+                items = getattr(self, "jobs_items", None)
+                idx = -1
+                if isinstance(items, list):
+                    for i, it in enumerate(items):
+                        if not isinstance(it, dict):
+                            continue
+                        vals = [str(it.get(k)) for k in ("id", "pid") if it.get(k) is not None]
+                        if target in vals:
+                            idx = i
+                            break
+                if idx >= 0:
+                    self.jobs_idx = idx
+                    self.jobs_wait_selected(secs)
+                    return True
+                if target.isdigit():
+                    r = process_action_api(
+                        "wait", pid=int(target), tail=100,
+                        timeout=max(1, int(round(secs))) if secs > 0 else 1,
+                        token=tok, base=base, sid=getattr(self, "sid", ""))
+                    self._jobs_add("[jobs] " + "\n".join(format_process_detail(r)))
+                    return True
+                last, timed_out = self._jobs_wait_job_id(target, secs, tok, base)
+                self._jobs_add("[jobs] " + "\n".join(format_job_detail(last)))
+                return True
+            self.jobs_wait_selected()
+            return True
+        self._jobs_add(usage)
+        return True
+
     def restore_session(self, sid):
         """Set sid and return log: server GET /session, otherwise local index.
 
@@ -6429,7 +7999,7 @@ class App:
         "approvals", "approve_edit", "deny_edit", "pending_edit", "approve", "deny",
         "plan_show", "plan_build", "plan_reject", "search", "fork", "export",
         "rename", "import", "term", "term_open", "term_input", "term_close",
-        "status", "stop", "undo", "permissions", "attach", "worktree",
+        "status", "stop", "undo", "permissions", "attach", "worktree", "jobs",
     ))
 
     def handle_slash(self, text):
@@ -6518,6 +8088,8 @@ class App:
             self.handle_diff_command(arg)
         elif name == "diag":
             self.open_diag()
+        elif name == "jobs":
+            self.handle_jobs_command(arg)
         elif name == "approvals":
             self.show_approvals()
         elif name in ("approve_edit", "deny_edit"):
@@ -6934,6 +8506,8 @@ class App:
             self.open_diff()
         elif cid == "diag":
             self.open_diag()
+        elif cid == "jobs":
+            self.handle_slash("/jobs")
         elif cid == "quit":
             self.running = False
             return False
@@ -7351,6 +8925,16 @@ class App:
             return (a | A_BOLD) if a else A_BOLD
         if style == "dim":
             return cp(3) or getattr(curses, "A_DIM", 0)
+        if style == "job":
+            a = cp(6) or cp(3)
+            return (a | A_BOLD) if a else 0
+        if style == "sub":
+            a = cp(2)
+            return (a | A_BOLD) if a else A_BOLD
+        if style == "proc":
+            return cp(3) or getattr(curses, "A_DIM", 0)
+        if style in ("agent", "text"):
+            return cp(1) or 0
         return cp(1) or 0
 
     def _line_attr(self, kind, line, cp, curses):
@@ -7560,6 +9144,7 @@ class App:
                         or bool(getattr(self, "palette_open", False))
                         or bool(getattr(self, "diff_open", False))
                         or bool(getattr(self, "diag_open", False))
+                        or bool(getattr(self, "jobs_open", False))
                         or bool(getattr(self, "approvals_open", False))
                         or bool(getattr(self, "preview_open", False)))
             if not overlays and h - 3 >= 0:
@@ -7584,7 +9169,82 @@ class App:
             stat = render_statusline(self.status_state(), "concise")
             attr = cp(4) if bool(getattr(self, "busy", False)) else cp(3)
             put(h - 1, 0, stat, attr | A_REVERSE, max(0, w - 1))
-            if getattr(self, "preview_open", False):
+            if getattr(self, "jobs_open", False):
+                items = getattr(self, "jobs_items", None)
+                if not isinstance(items, list):
+                    items = []
+                detail = _activity_detail_lines(getattr(self, "jobs_detail", None))
+                try:
+                    bw = max(12, min(w - 2, 78)) if w > 4 else w
+                    nrows_hint = len(detail) if detail else max(1, len(items))
+                    bh = max(3, min(nrows_hint + 4, h)) if h > 2 else h
+                    max_rows = max(0, bh - 3)
+                except Exception:
+                    bw = max(12, min(w - 2, 78)) if w > 4 else w
+                    max_rows = 10
+                sc = max(0, _as_int(getattr(self, "jobs_scroll", 0), 0))
+                if detail:
+                    title = "Detalj: %s (Esc nazad)" % truncate(
+                        _scrub_secrets(str(getattr(self, "jobs_detail_id", "") or "?")), 40)
+                    if max_rows > 0:
+                        sc = max(0, min(sc, max(0, len(detail) - max_rows)))
+                    else:
+                        sc = 0
+                    self.jobs_scroll = sc
+                    rows = detail[sc:sc + max_rows] if max_rows > 0 else []
+                    if not rows:
+                        rows = list(detail[:max_rows]) if (max_rows > 0 and detail) else []
+                    if not rows:
+                        rows = ["(nema detalja)"]
+                    self._draw_overlay(stdscr, title, rows, -1)
+                else:
+                    title = "Poslovi / procesi (%d)" % len(items)
+                    if items:
+                        idx = _as_int(getattr(self, "jobs_idx", 0), 0)
+                        idx = min(max(idx, 0), len(items) - 1)
+                        self.jobs_idx = idx
+                        if max_rows > 0:
+                            sc = max(0, min(sc, max(0, len(items) - max_rows)))
+                            if idx < sc:
+                                sc = idx
+                            elif idx >= sc + max_rows:
+                                sc = idx - max_rows + 1
+                            sc = max(0, min(sc, max(0, len(items) - max_rows)))
+                        else:
+                            sc = 0
+                        self.jobs_scroll = sc
+                        all_texts = format_activity_rows(items)
+                        all_styles = activity_row_styles(items)
+                        if max_rows > 0:
+                            rows = all_texts[sc:sc + max_rows]
+                            styles = all_styles[sc:sc + max_rows]
+                        else:
+                            rows = []
+                            styles = []
+                        if not rows:
+                            rows = all_texts[:max_rows] if max_rows > 0 else []
+                            styles = all_styles[:max_rows] if max_rows > 0 else []
+                            sc = 0
+                            self.jobs_scroll = 0
+                        sel = (idx - sc) if (0 <= idx - sc < len(rows)) else -1
+                        if not rows:
+                            rows = ["(nema aktivnosti)"]
+                            styles = ["dim"]
+                            sel = -1
+                        self._draw_overlay(stdscr, title, rows, sel,
+                                           styles=styles)
+                    else:
+                        err = str(getattr(self, "jobs_error", "") or "").strip()
+                        rows = ["(nema aktivnosti)"]
+                        styles = ["dim"]
+                        if err:
+                            rows.append("greska: %s" % truncate(
+                                _scrub_secrets(err), max(8, (bw or 78) - 12)))
+                            styles.append("del")
+                        self.jobs_scroll = 0
+                        self._draw_overlay(stdscr, title, rows, -1,
+                                           styles=styles)
+            elif getattr(self, "preview_open", False):
                 rows = list(getattr(self, "preview_lines", None) or ["(nema)"])
                 self._draw_overlay(stdscr, "Pending edit (Esc zatvori)", rows, -1)
             elif getattr(self, "approvals_open", False):
@@ -7683,6 +9343,56 @@ class App:
             action = keybind_action(ch, kb, cm) if cm is not None else None
         except Exception:
             action = None
+        # jobs / processes overlay (batch 189) — before diff/other overlays
+        if bool(getattr(self, "jobs_open", False)):
+            up = getattr(cm, "KEY_UP", None) if cm is not None else None
+            down = getattr(cm, "KEY_DOWN", None) if cm is not None else None
+            pgup = getattr(cm, "KEY_PPAGE", None) if cm is not None else None
+            pgdn = getattr(cm, "KEY_NPAGE", None) if cm is not None else None
+            enter = getattr(cm, "KEY_ENTER", None) if cm is not None else None
+            detail = bool(_activity_detail_lines(getattr(self, "jobs_detail", None)))
+            if isinstance(ch, str) and ch == "\x1b":
+                if detail:
+                    self.jobs_detail = []
+                    self.jobs_detail_id = ""
+                    self.jobs_scroll = 0
+                    self._dirty = True
+                else:
+                    self.close_jobs()
+            elif isinstance(ch, str) and ch == "q":
+                self.close_jobs()
+            elif isinstance(ch, str) and ch in ("r",):
+                self._jobs_dispatch_async(self.refresh_jobs)
+            elif (isinstance(ch, str) and ch == "j") or (down is not None and ch == down):
+                self.scroll_jobs(1) if detail else self.jobs_move(1)
+            elif (isinstance(ch, str) and ch == "k") or (up is not None and ch == up):
+                self.scroll_jobs(-1) if detail else self.jobs_move(-1)
+            elif (pgdn is not None and ch == pgdn) or (isinstance(ch, str) and ch in (" ", "\x04")):
+                self.scroll_jobs(10) if detail else self.jobs_move(10)
+            elif (pgup is not None and ch == pgup) or (isinstance(ch, str) and ch == "b"):
+                self.scroll_jobs(-10) if detail else self.jobs_move(-10)
+            elif isinstance(ch, str) and ch == "g":
+                if detail:
+                    self.jobs_scroll = 0
+                else:
+                    self.jobs_move(-10 ** 9)
+                self._dirty = True
+            elif isinstance(ch, str) and ch == "G":
+                if detail:
+                    lines = _activity_detail_lines(getattr(self, "jobs_detail", None))
+                    self.jobs_scroll = max(0, len(lines) - 1)
+                else:
+                    items = getattr(self, "jobs_items", None)
+                    if isinstance(items, list) and items:
+                        self.jobs_idx = len(items) - 1
+                self._dirty = True
+            elif (isinstance(ch, str) and ch in ("\n", "\r", "l")) or (enter is not None and ch == enter):
+                self._jobs_dispatch_async(self.jobs_show_detail)
+            elif isinstance(ch, str) and ch == "c":
+                self._jobs_dispatch_async(self.jobs_cancel_selected)
+            elif isinstance(ch, str) and ch == "w":
+                self._jobs_dispatch_async(lambda: self.jobs_wait_selected(10))
+            return True
         # pending edit preview overlay
         if bool(getattr(self, "preview_open", False)):
             if isinstance(ch, str) and ch in ("\x1b", "q", "\n", "\r"):

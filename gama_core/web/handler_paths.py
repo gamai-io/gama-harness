@@ -35,6 +35,7 @@ POST_KNOWN = frozenset({"/admin/system",
     "/permissions/mode",  # PERMISSIONS_ALLOW_V1 + RULES_API + MODE_API
     "/update/apply",  # UPDATE_APPLY_V1
     "/subagents/cancel",  # SUBAGENT_CANCEL_V1
+    "/process",  # PROCESS_API_V1
     "/checkpoint", "/rollback", "/orchestrate", "/chat", "/chat_stream", "/job", "/plugins", "/review", "/change/apply",
     "/stream/ticket", "/gtl/verify", "/gtl/rotate",
     "/session/share", "/session/share/revoke", "/session/rename", "/todos", "/approve", "/rewind",
