@@ -496,6 +496,7 @@ def _lg_dispatch(harness, name, args):
                              isolation=_sa.get("isolation") or "none",
                              auto_merge=bool(_sa.get("auto_merge")),
                              keep=bool(_sa.get("keep")), repo=_sa.get("repo"),
+                             _deadline_ts=_sa.get("_deadline_ts"),
                              prompt=_sa.get("prompt") or "",
                              description=_sa.get("description") or "")
     if str(name).startswith("plugin__"):

@@ -1022,8 +1022,19 @@ def _glob_any(rel, patterns):
     return any(fnmatch.fnmatch(rel, p) for p in patterns)
 
 
+def _connect_readonly(db, timeout=0.15):
+    from urllib.parse import quote as _quote
+    absdb = os.path.abspath(db)
+    uri = "file:%s?mode=ro" % _quote(absdb, safe="/")
+    conn = sqlite3.connect(uri, uri=True, timeout=max(0.01, float(timeout)))
+    with contextlib.suppress(Exception):
+        conn.execute("PRAGMA busy_timeout=%d" % int(max(0.01, float(timeout)) * 1000))
+    return conn
+
+
 def search(path, query, k=10, db_path=None, include=None, exclude=None,
-           symbol=None):
+           symbol=None, lexical_only=False, read_only=False, max_rows=0,
+           deadline_ms=0):
     """Top-k chunks for the query. If embed misses (or the service is down) ->
     lexical fallback. No hit -> empty list. Corrupted DB -> [].
 
@@ -1031,23 +1042,59 @@ def search(path, query, k=10, db_path=None, include=None, exclude=None,
       include/exclude — glob(s) by relative file path (fnmatch),
                         e.g. "*.py", "src/*".
       symbol          — substring match on symbol (case-insensitive).
-    When all are None the behavior is identical to the old one (no filters)."""
+    When all are None the behavior is identical to the old one (no filters).
+    read_only+lexical_only give a no-side-effect, no-network prompt-safe path."""
     inc = _as_patterns(include)
     exc = _as_patterns(exclude)
     sym = (symbol or "").strip().lower() or None
+    t0 = time.monotonic()
+    deadline_s = max(0.0, float(deadline_ms or 0.0)) / 1000.0
+    root = os.path.abspath(path) if path else None
     try:
-        conn, _ = _connect_ex(db_path)
-        root = os.path.abspath(path) if path else None
+        if read_only:
+            db = db_path or DB_PATH
+            if not os.path.isfile(db) or os.path.islink(db):
+                return []
+            try:
+                if os.path.getsize(db) < 16 or not _looks_like_sqlite(db):
+                    return []
+            except OSError:
+                return []
+            _rwt = min(0.15, deadline_s) if deadline_s > 0 else 0.15
+            conn = _connect_readonly(db, timeout=max(0.01, _rwt))
+            close_it = conn
+        else:
+            conn, _ = _connect_ex(db_path)
+            close_it = conn
         try:
-            mode = _forced_mode() or _meta_get(conn, "mode", "lexical")
-            sql = "SELECT file, line, symbol, text, vec FROM chunks"
-            args = ()
+            if read_only:
+                mode = "lexical" if lexical_only else (_forced_mode() or _meta_get(conn, "mode", "lexical"))
+            else:
+                mode = _forced_mode() or _meta_get(conn, "mode", "lexical")
+                if lexical_only:
+                    mode = "lexical"
+            _cols = "file, line, symbol, text, NULL" if (lexical_only or read_only) else "file, line, symbol, text, vec"
+            sql = "SELECT " + _cols + " FROM chunks"
+            conds = []
+            args = []
+            if root:
+                pat = (root + os.sep).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+                conds.append("file LIKE ? ESCAPE '\\'")
+                args.append(pat)
             if sym:
-                sql += " WHERE LOWER(COALESCE(symbol, '')) LIKE ?"
-                args = ("%" + sym + "%",)
-            rows = conn.execute(sql, args).fetchall()
+                conds.append("LOWER(COALESCE(symbol, '')) LIKE ?")
+                args.append("%" + sym + "%")
+            if conds:
+                sql += " WHERE " + " AND ".join(conds)
+            if max_rows and int(max_rows) > 0:
+                sql += " LIMIT ?"
+                args.append(int(max_rows))
+            rows = conn.execute(sql, tuple(args)).fetchall()
         finally:
-            conn.close()
+            with contextlib.suppress(Exception):
+                close_it.close()
+        if deadline_s and (time.monotonic() - t0) > deadline_s:
+            return []
     except Exception:
         return []
     if root:
@@ -1066,7 +1113,7 @@ def search(path, query, k=10, db_path=None, include=None, exclude=None,
         return []
 
     qvec = None
-    if mode == "embed":
+    if mode == "embed" and not lexical_only:
         try:
             qv = _embed([query])
             qvec = qv[0] if qv else None
@@ -1075,6 +1122,8 @@ def search(path, query, k=10, db_path=None, include=None, exclude=None,
 
     scored = []
     for f, ln, symb, txt, vecj in rows:
+        if deadline_s and (time.monotonic() - t0) > deadline_s:
+            break
         lex = _lexical_score(query, txt)
         cos = None
         if qvec and vecj:

@@ -995,11 +995,13 @@ def prune_sessions(max_sessions=None, ttl_s=None, active_sids=None, base=None):
                     victim_sids.add(sid)
                     need -= 1
         deleted = 0
+        deleted_sids = []
         fts_failed = False
         for sid in victims:
             cur = conn.execute("DELETE FROM sessions WHERE sid = ?", (sid,))
             if cur.rowcount and cur.rowcount > 0:
                 deleted += 1
+                deleted_sids.append(sid)
             if not _fts_delete_conn(conn, sid):
                 fts_failed = True
         if victims:
@@ -1008,7 +1010,13 @@ def prune_sessions(max_sessions=None, ttl_s=None, active_sids=None, base=None):
             _fts_bump_gen_conn(conn)
         conn.execute("COMMIT")
         _chmod_sqlite(path)
-        return {"ok": True, "mode": "sqlite", "deleted": deleted, "sids": victims,
+        _clean_root = os.path.dirname(os.path.abspath(path)) if base is not None else _data_root()
+        for _vs in deleted_sids:
+            try:
+                cleanup_session_artifacts(_vs, data_root=_clean_root)
+            except Exception:
+                pass
+        return {"ok": True, "mode": "sqlite", "deleted": deleted, "sids": deleted_sids,
                 "kept": max(0, len(valid) - deleted), "errors": []}
     except Exception as e:
         if conn is not None:

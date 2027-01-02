@@ -76,12 +76,13 @@ def _active_sids(h):
     return active
 
 
-def _select_prune_drops(h, maxn, ttl_s, now):
+def _select_prune_drops(h, maxn, ttl_s, now, active=None):
     SESSIONS = h.SESSIONS
     SESSIONS_LOCK = h.SESSIONS_LOCK
     SESS_META = h.SESS_META
     _SESS_DELETED = h._SESS_DELETED
-    active = _active_sids(h)
+    if active is None:
+        active = _active_sids(h)
     dropped = []
     with SESSIONS_LOCK:
         keys = list(SESSIONS.keys())
@@ -147,12 +148,36 @@ def _sess_prune(harness, maxn=None):
         now = htime.time() if htime is not None and hasattr(htime, "time") else _time_mod.time()
     except Exception:
         now = _time_mod.time()
+    active = _active_sids(h)
     try:
-        dropped = _select_prune_drops(h, _mn, _ttl, now)
+        dropped = _select_prune_drops(h, _mn, _ttl, now, active=active)
     except Exception:
         dropped = []
     if dropped:
         _prune_side_effects(h, dropped)
+    try:  # COMPACT_ARCHIVE_GC_V1 (batch194): throttled, outside SESSIONS_LOCK
+        root = getattr(h, "_CK_ARCH", None)
+        if not (isinstance(root, str) and root.strip()):
+            dd = getattr(h, "DATA_DIR", None)
+            if isinstance(dd, str) and dd.strip():
+                root = os.path.join(dd, "_compact_archive")
+        if isinstance(root, str) and root.strip():
+            from gama_core.runtime.compact_archive_gc import gc_maybe_throttled, protect_hashes_for_sids
+            _live = set(active)
+            try:
+                _lk = getattr(h, "SESSIONS_LOCK", None)
+                if _lk is not None:
+                    with _lk:
+                        _live.update(str(x) for x in list(h.SESSIONS.keys()))
+                        _live.update(str(x) for x in list((h.SESS_META or {}).keys()))
+                else:
+                    _live.update(str(x) for x in list(h.SESSIONS.keys()))
+                    _live.update(str(x) for x in list((h.SESS_META or {}).keys()))
+            except Exception:
+                pass
+            gc_maybe_throttled(root, protect_hashes=protect_hashes_for_sids(_live))
+    except Exception:
+        pass
     return len(dropped)
 
 

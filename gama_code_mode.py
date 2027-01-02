@@ -35,6 +35,9 @@ Code Mode namespace helpers (inside run()):
     normal wrapped calls and enforced under a lock; overall timeout marks pending
     entries rejected with err="timeout" (running threads are daemonized and may
     still finish side effects after the timeout; Python threads cannot be killed).
+  agent(task, agent=None, model=None, max_steps=None, timeout_s=None) -> dict  (opt-in callback)
+  llm(prompt, system=None, model=None, timeout_s=None) -> dict  (opt-in callback)
+    Only available when callbacks=... is supplied by the host; not allowed in call_tools.
 """
 from __future__ import annotations
 
@@ -49,6 +52,33 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 MAX_LINES = 40
 MAX_TOOL_CALLS = 10
+_CALLBACK_NAMES = ("agent", "llm")
+_CALLBACK_PARAMS = {
+    "llm": ("prompt", "system", "model", "timeout_s"),
+    "agent": ("task", "agent", "model", "max_steps", "timeout_s"),
+}
+_CALLBACK_DEFAULTS = {
+    "llm": {"prompt": "", "system": None, "model": None},
+    "agent": {"task": "", "agent": None, "model": None, "max_steps": None},
+}
+
+
+def _normalize_callbacks(callbacks):
+    """Return (enabled_dict, err_or_None); unknown keys fail closed."""
+    if callbacks is None:
+        return {}, None
+    if not isinstance(callbacks, dict):
+        return {}, "callbacks mora biti dict"
+    unknown = [str(k) for k in callbacks.keys() if k not in _CALLBACK_NAMES]
+    if unknown:
+        return {}, "nepoznat code_mode callback: %s" % unknown[0]
+    out = {}
+    for name in _CALLBACK_NAMES:
+        if name in callbacks and callbacks[name] is not None:
+            if not callable(callbacks[name]):
+                return {}, "callback %s nije pozivljiv" % name
+            out[name] = callbacks[name]
+    return out, None
 
 # Allowed safe builtins (no open/eval/exec/import/getattr...)
 _SAFE_BUILTINS = {
@@ -290,7 +320,8 @@ def lazy_catalog(tools: Sequence[Dict[str, Any]], text: str = "",
 
 
 def build_messages(goal: str, tools: Sequence[Dict[str, Any]],
-                   lazy: Optional[bool] = None) -> List[Dict[str, str]]:
+                   lazy: Optional[bool] = None,
+                   callbacks: Optional[Dict[str, Callable[..., Any]]] = None) -> List[Dict[str, str]]:
     try:
         env_raw = str(os.environ.get("GAMA_CODE_MODE_LAZY", "") or "").strip().lower()
     except Exception:
@@ -340,12 +371,28 @@ def build_messages(goal: str, tools: Sequence[Dict[str, Any]],
             "- Za vise nezavisnih poziva koristi call_tools([('tool', {...}), ...]) (paralelno; rezultati su u istom redoslijedu, provjeri ok/status svakog).\n\n"
             "%s" % (MAX_LINES, MAX_TOOL_CALLS, catalog)
         )
+    try:
+        _cb_enabled, _cb_err = _normalize_callbacks(callbacks)
+        _cb_lines = []
+        if _cb_err is None:
+            if "agent" in _cb_enabled:
+                _cb_lines.append("- Ako trebas podzadatak/pod-agenta: agent(task='...', agent='general', model=None) vraca dict (ok, say/summary, status, steps); koristi ga umjesto rucnog lanca alata.")
+            if "llm" in _cb_enabled:
+                _cb_lines.append("- Za direktan LLM poziv bez alata: llm(prompt='...', system=None, model=None) vraca dict (ok, text).")
+        if _cb_lines:
+            sysmsg = sysmsg + "\n" + "\n".join(_cb_lines)
+    except Exception:
+        pass
     return [{"role": "system", "content": sysmsg},
             {"role": "user", "content": str(goal)[:2000]}]
 
 
-def validate(code: str, allowed: Set[str]) -> Tuple[bool, str, List[str]]:
+def validate(code: str, allowed: Set[str],
+             callbacks: Optional[Dict[str, Callable[..., Any]]] = None) -> Tuple[bool, str, List[str]]:
     """AST validacija. Vraca (ok, err, imena_alata_koja_koristi)."""
+    _cb_map, _cb_err = _normalize_callbacks(callbacks)
+    if _cb_err:
+        return False, _cb_err, []
     try:
         if len(str(code or "").splitlines()) > MAX_LINES:
             return False, "kod je duzi od %d linija" % MAX_LINES, []
@@ -353,7 +400,8 @@ def validate(code: str, allowed: Set[str]) -> Tuple[bool, str, List[str]]:
     except SyntaxError as e:
         return False, "sintaksa: %s" % str(e)[:120], []
     used: List[str] = []
-    special = ("print", "search_tools", "call_tools")  # special runtime names, not counted as tool calls
+    special = ("print", "search_tools", "call_tools") + tuple(
+        n for n in _CALLBACK_NAMES if n in _cb_map)  # special runtime names, not counted as tool calls
     for node in ast.walk(tree):
         if not isinstance(node, _SAFE_NODES):
             return False, "zabranjen konstrukt: %s" % type(node).__name__, []
@@ -361,6 +409,8 @@ def validate(code: str, allowed: Set[str]) -> Tuple[bool, str, List[str]]:
             f = node.func
             if not isinstance(f, ast.Name):
                 return False, "zabranjen poziv (nije ime funkcije)", []
+            if f.id in _CALLBACK_NAMES and f.id not in _cb_map:
+                return False, "%s() nije dostupna: code_mode callback nije omogucen" % f.id, []
             if (f.id not in allowed and f.id not in special
                     and f.id not in _SAFE_BUILTINS):
                 return False, "nepoznata funkcija: %s" % f.id, []
@@ -372,9 +422,13 @@ def validate(code: str, allowed: Set[str]) -> Tuple[bool, str, List[str]]:
 
 
 def run(code: str, allowed: Set[str], call: Callable[[str, Dict[str, Any]], Any],
-        timeout_s: float = 30.0, tools: Optional[Sequence[Dict[str, Any]]] = None) -> Dict[str, Any]:
+        timeout_s: float = 30.0, tools: Optional[Sequence[Dict[str, Any]]] = None,
+        callbacks: Optional[Dict[str, Callable[..., Any]]] = None) -> Dict[str, Any]:
     """Execute code with mapped functions. `call(name, args)` returns a dict result."""
-    ok, err, used = validate(code, allowed)
+    _cb_map, _cb_err = _normalize_callbacks(callbacks)
+    if _cb_err:
+        return {"ok": False, "err": _cb_err, "calls": [], "output": ""}
+    ok, err, used = validate(code, allowed, callbacks=_cb_map)
     if not ok:
         return {"ok": False, "err": err, "calls": [], "output": ""}
     out_buf: List[str] = []
@@ -449,6 +503,82 @@ def run(code: str, allowed: Set[str], call: Callable[[str, Dict[str, Any]], Any]
             return _exec_call(_nm, a)
         return fn
 
+    def _wrap_callback(name: str, cb: Callable[..., Any]):
+        _params = _CALLBACK_PARAMS[name]
+        _defaults = dict(_CALLBACK_DEFAULTS[name])
+        def fn(*args, **kwargs):
+            # validate args before consuming quota
+            _assigned = {}
+            if len(args) > len(_params):
+                return {"ok": False, "err": "callback %s: previse argumenata" % name}
+            for _i, _a in enumerate(args):
+                _assigned[_params[_i]] = _a
+            for _k, _v in kwargs.items():
+                if _k not in _params:
+                    return {"ok": False, "err": "callback %s: nepoznat argument: %s" % (name, _k)}
+                if _k in _assigned:
+                    return {"ok": False, "err": "callback %s: dupli argument: %s" % (name, _k)}
+                _assigned[_k] = _v
+            _vals = dict(_defaults)
+            _vals.update({k: v for k, v in _assigned.items() if k != "timeout_s"})
+            _raw_to = _assigned.get("timeout_s")
+            with _lock:
+                if _timed_out[0]:
+                    raise TimeoutError("code mode timeout (%.0fs)" % timeout_s)
+                if _quota[0] >= MAX_TOOL_CALLS:
+                    raise RuntimeError("previse poziva alata")
+                _quota[0] += 1
+            _rem = _deadline - time.time()
+            if _rem <= 0:
+                with _lock:
+                    _timed_out[0] = True
+                raise TimeoutError("code mode timeout (%.0fs)" % timeout_s)
+            _eff = _rem
+            if _raw_to is not None:
+                try:
+                    _u = float(_raw_to)
+                except Exception:
+                    return {"ok": False, "err": "callback %s: nevazeci timeout_s" % name}
+                if _u > 0:
+                    _eff = min(_eff, _u)
+            _eff = max(0.05, _eff)
+            _cb_kw = {}
+            if name == "llm":
+                _cb_kw = {"prompt": str(_vals.get("prompt") if _vals.get("prompt") is not None else ""),
+                          "system": _vals.get("system"), "model": _vals.get("model"),
+                          "timeout_s": _eff}
+            else:
+                _cb_kw = {"task": str(_vals.get("task") if _vals.get("task") is not None else ""),
+                          "agent": _vals.get("agent"), "model": _vals.get("model"),
+                          "max_steps": _vals.get("max_steps"), "timeout_s": _eff}
+            _t0c = time.time()
+            try:
+                _r = cb(**_cb_kw)
+            except Exception as _ce:
+                _rec = {"name": name, "args": _cb_kw, "ms": round((time.time() - _t0c) * 1000, 1),
+                        "blocked": False, "ok": False, "callback": True}
+                with _lock:
+                    if not _timed_out[0]:
+                        calls.append(_rec)
+                return {"ok": False, "err": "callback %s: %s: %s" % (
+                    name, type(_ce).__name__, str(_ce)[:200])}
+            if not isinstance(_r, dict):
+                _r = {"ok": True, "result": _r}
+            _blk = bool(_r.get("blocked") or "policy deny" in str(_r.get("err") or ""))
+            _rec = {"name": name, "args": _cb_kw, "ms": round((time.time() - _t0c) * 1000, 1),
+                    "blocked": _blk, "ok": bool(_r.get("ok", True)), "callback": True}
+            _late = False
+            with _lock:
+                if not _timed_out[0]:
+                    calls.append(_rec)
+                if time.time() > _deadline:
+                    _timed_out[0] = True
+                    _late = True
+            if _late:
+                raise TimeoutError("code mode timeout (%.0fs)" % timeout_s)
+            return _r
+        return fn
+
     def _rejected(name: Any, msg: str) -> Dict[str, Any]:
         return {"name": str(name or ""), "ok": False, "result": None, "err": str(msg),
                 "status": "rejected", "value": None, "reason": str(msg)}
@@ -500,6 +630,9 @@ def run(code: str, allowed: Set[str], call: Callable[[str, Dict[str, Any]], Any]
                 entries[idx] = _rejected(label, perr)
                 continue
             nn, na = _normalize_call(nm, a)
+            if nm in _cb_map or nn in _cb_map:
+                entries[idx] = _rejected(nm, "callback nije dozvoljen u call_tools")
+                continue
             if nm not in _allowed_lookup and nn not in _allowed_lookup:
                 entries[idx] = _rejected(nm, "nedozvoljen alat: %s" % nm)
                 continue
@@ -578,11 +711,16 @@ def run(code: str, allowed: Set[str], call: Callable[[str, Dict[str, Any]], Any]
         return entries
 
     for n in allowed:
+        if str(n) in _cb_map:
+            continue
         ns[n] = _wrap(n)
     for _bn, _bf in _SAFE_BUILTINS.items():
         ns[_bn] = _bf
     ns["search_tools"] = _cm_search_tools
     ns["call_tools"] = _cm_call_tools
+    for _cn in _CALLBACK_NAMES:
+        if _cn in _cb_map:
+            ns[_cn] = _wrap_callback(_cn, _cb_map[_cn])
     _NOISE_K = ("node", "cwd", "cached", "attempts", "verified", "_ts", "ms", "duration_ms")
 
     def _short(v, lim=400):

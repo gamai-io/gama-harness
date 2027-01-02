@@ -922,7 +922,13 @@ def _run_agent_core(harness, text, sid=None, max_steps=30, model=None):
             if _cm_multi and _cm_tier in ("READ", "DRAFT", "SEND", "IRREVERSIBLE") and _cm_tier not in ("SEND", "IRREVERSIBLE"):
                 _cm_tools = all_tools()[:40]
                 _cm_names = {str((t.get("function") or {}).get("name") or "") for t in _cm_tools}
-                _cm_msgs = _CM.build_messages(text, _cm_tools)
+                _cm_callbacks = None
+                try:  # CODE_MODE_CALLBACKS_V1 (batch194): opt-in agent()/llm() helpers
+                    from gama_core.agent.code_mode_callbacks import callbacks_for_harness as _cm_cbs
+                    _cm_callbacks = _cm_cbs(_h_ctx)
+                except Exception:
+                    _cm_callbacks = None
+                _cm_msgs = _CM.build_messages(text, _cm_tools, callbacks=_cm_callbacks)
                 _cm_r = llm_chat(_cm_msgs, tools=None, timeout=45, temperature=0.0)
                 _cm_code = ((_cm_r or {}).get("message") or {}).get("content") or ""
                 try:
@@ -939,7 +945,7 @@ def _run_agent_core(harness, text, sid=None, max_steps=30, model=None):
                     pass
                 _cm_out = _CM.run(_cm_code, _cm_names,
                                   lambda _n, _a: exec_tool(_n, _a),
-                                  tools=_cm_tools)
+                                  tools=_cm_tools, callbacks=_cm_callbacks)
                 _cm_txt = str(_cm_out.get("output") or "").strip()
                 _cm_calls = [c for c in (_cm_out.get("calls") or []) if isinstance(c, dict)]
                 _cm_allblk = bool(_cm_calls) and all(c.get("blocked") for c in _cm_calls)
@@ -2480,6 +2486,20 @@ def _run_agent_core(harness, text, sid=None, max_steps=30, model=None):
         _simple_w = False
     if _simple_w:
         log("SIMPLE_WRITE_CONTEXT_V1: preskacem repo mapu/explore (jedan novi fajl)")
+    try:  # CODEINDEX_CTX_V1 (batch194): bounded read-only lexical snippets in a tail system message
+        if (_code_like(text) and _pre_budget_left(sid) > 2 and not _simple_w and not _sa_fast_pf
+                and str(os.environ.get("GAMA_CODEINDEX_CTX", "1")).strip().lower() not in ("0", "false", "off", "no")):
+            _ci_pdir = os.environ.get("GAMA_PROJECT_DIR") or _code_project_dir(text)
+            if _ci_pdir:
+                from gama_core.integrations.code_index_context import inject_code_index_context as _inject_cictx
+                _ci_t0 = time.time()
+                messages, _ci_meta = _inject_cictx(messages, _ci_pdir, str(text or ""))
+                if _ci_meta.get("injected"):
+                    log("CODEINDEX_CTX_V1: hits_chars=%d ms=%d proj=%s" % (
+                        int(_ci_meta.get("chars") or 0),
+                        int((time.time() - _ci_t0) * 1000), _ci_pdir))
+    except Exception as _ci_e:
+        log("CODEINDEX_CTX_V1 skip: %s" % str(_ci_e)[:100])
     try:
         if not (_pre_budget_left(sid) > 3):
             log("PREAGENT_BUDGET_V1: preskocena mapa repoa (budzet potrosen)", "warn")
