@@ -4,8 +4,10 @@ Pure stdlib (no gama_harness import, no network, no logging). Fail-open:
 malformed files are skipped, never raise.
 
 Layout (priority order):
-  project: <cwd>/.gama/agents, <cwd>/.claude/agents
-  user:    ~/.gamacode/agents, ~/.claude/agents
+  project: <cwd>/.gama/agents, <cwd>/.claude/agents,
+           <cwd>/.opencode/agents, <cwd>/.opencode/agent
+  user:    ~/.gamacode/agents, ~/.claude/agents,
+           $OPENCODE_CONFIG_DIR/{agents,agent} (default ~/.config/opencode/{agents,agent})
   env:     GAMA_AGENTS_DIRS (os.pathsep separated dirs)
 """
 from __future__ import annotations
@@ -65,6 +67,8 @@ def agent_dirs(cwd=None):
     if base:
         candidates.append(("project", os.path.join(base, ".gama", "agents")))
         candidates.append(("project", os.path.join(base, ".claude", "agents")))
+        candidates.append(("project", os.path.join(base, ".opencode", "agents")))
+        candidates.append(("project", os.path.join(base, ".opencode", "agent")))
     try:
         home = os.path.expanduser("~")
     except Exception:
@@ -72,6 +76,22 @@ def agent_dirs(cwd=None):
     if home and home != "~":
         candidates.append(("user", os.path.join(home, ".gamacode", "agents")))
         candidates.append(("user", os.path.join(home, ".claude", "agents")))
+    # OpenCode agent definitions: project local above, user config below.
+    try:
+        oc_env = os.environ.get("OPENCODE_CONFIG_DIR", "") or ""
+    except Exception:
+        oc_env = ""
+    oc_base = ""
+    if oc_env.strip():
+        try:
+            oc_base = os.path.abspath(os.path.expanduser(oc_env.strip()))
+        except Exception:
+            oc_base = ""
+    elif home and home != "~":
+        oc_base = os.path.join(home, ".config", "opencode")
+    if oc_base:
+        candidates.append(("user", os.path.join(oc_base, "agents")))
+        candidates.append(("user", os.path.join(oc_base, "agent")))
     try:
         env_val = os.environ.get("GAMA_AGENTS_DIRS", "") or ""
     except Exception:

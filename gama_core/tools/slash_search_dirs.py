@@ -2,7 +2,7 @@
 
 
 def _slash_search_dirs(harness, cwd=None):
-    """CUSTOM_COMMANDS_V2: project (.gama/.claude) > user (~/.gamacode/~/.claude) > install commands/."""
+    """CUSTOM_COMMANDS_V2: project (.gama/.claude/.opencode) > user (~/.gamacode/~/.claude/openCode config) > install commands/."""
     h = harness
     WORKDIR = h.WORKDIR
     _SLASH_DIR = h._SLASH_DIR
@@ -36,8 +36,21 @@ def _slash_search_dirs(harness, cwd=None):
     for _b in bases:
         _add("project", os.path.join(_b, ".gama", "commands"))
         _add("project", os.path.join(_b, ".claude", "commands"))
+        _add("project", os.path.join(_b, ".opencode", "commands"))
+        _add("project", os.path.join(_b, ".opencode", "command"))
     _add("user", os.path.expanduser("~/.gamacode/commands"))
     _add("user", os.path.expanduser("~/.claude/commands"))
+    try:
+        _env = getattr(os, "environ", {})
+        _oc_base = str(_env.get("OPENCODE_CONFIG_DIR") or "").strip()
+    except Exception:
+        _oc_base = ""
+    if _oc_base:
+        _oc_base = os.path.expanduser(_oc_base)
+    else:
+        _oc_base = os.path.expanduser("~/.config/opencode")
+    _add("user", os.path.join(_oc_base, "commands"))
+    _add("user", os.path.join(_oc_base, "command"))
     _add("install", _SLASH_DIR)
     return out
 

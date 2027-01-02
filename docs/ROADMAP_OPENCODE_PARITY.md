@@ -63,8 +63,7 @@ research, and a GAMACODE codebase gap audit. This is a plan, not a claim of pari
 
 ### Wave 3 — OpenCode compatibility and code intelligence (3-5 weeks)
 
-11. **`gama-import --from opencode`**: providers/models, config, agents, commands, MCP,
-    permissions, skills, `.opencode/agent(s)`/`command(s)`, OpenCode SQLite sessions.
+11. **`gama-import --from opencode`** — **implemented batch 178**: `gama_import.py` JSONC parser, `--from`/`from_tool` filter, OpenCode config summary redacted from project/user `opencode.json(c)`, agents/commands/skills copied to `.gama/agents`/`.gama/commands`/`.agents/skills`, session index report only (no DB content read), global duplicate-target dedupe/skip, exact `source_files` allowlist enforced on apply, conflicts set ok False; `agent_defs.py` and `slash_search_dirs.py` discover `.opencode/agent(s)` / `.opencode/command(s)` and `~/.config/opencode` (+`OPENCODE_CONFIG_DIR`). Remaining: OpenCode SQLite session history import, full provider/model config migration.
 12. **Unified incremental code index**: remove 500-file cap, gitignore-aware incremental updates,
     tree-sitter symbols + BM25 + embeddings hybrid, persistent SQLite FTS connection, auto
     retrieval in code mode, index coverage/age reporting.
@@ -91,6 +90,6 @@ research, and a GAMACODE codebase gap audit. This is a plan, not a claim of pari
 ## Immediate next batches
 
 - **Batch 176:** TUI Batch C (pending edits/approvals diff/apply/deny, plan/build switch, sessions fork/export/search/resume, `!cmd`/PTY).
-- **Batch 178:** checkpoint/undo/redo transactional per-step snapshots.
-- **Batch 179:** Wave 3 OpenCode import + incremental code index/code mode.
+- **Batch 179:** checkpoint/undo/redo transactional per-step snapshots + shell side-effect tracking.
+- **Batch 180:** incremental code index (remove 500-file cap/FTS process overhead/hybrid auto retrieval) + Code Mode lazy tool disclosure.
 - Then Wave 3 OpenCode import + unified incremental code index + remaining SWE-bench env specs.
